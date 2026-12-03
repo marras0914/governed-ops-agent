@@ -1,6 +1,6 @@
 # Judge report: hermes-qwen38
 
-2026-12-03 19:28 UTC · prompt `9e8e7fb16aa0` · judge hermes-qwen36 · **100% passed** (needs 85%) · the judge rejected 100% of wrong explanations (needs 90%) · median 6.2 s per explanation
+2026-12-03 19:47 UTC · prompt `9e8e7fb16aa0` · judge hermes-qwen36 · **100% passed** (needs 85%) · the judge rejected 100% of wrong explanations (needs 90%) · median 6.2 s per explanation
 
 | Case | Result | Problems | Explanation |
 |---|---|---|---|

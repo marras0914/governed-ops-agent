@@ -2,7 +2,7 @@
   "prompt_fingerprint": "9e8e7fb16aa0",
   "explainer": "hermes-qwen38",
   "judge": "hermes-qwen36",
-  "date": "2026-12-03 19:28 UTC",
+  "date": "2026-12-03 19:47 UTC",
   "pass_rate": 1.0,
   "threshold": 0.85,
   "judge_rejects_wrong": 1.0,
@@ -101,7 +101,7 @@
     {
       "case": "missing_container",
       "explanation": "The container \"old-service\" is no longer present on the system \u2014 it isn't running, paused, or in any other state. With no logs at all, the most likely cause is that it was removed (stopped and deleted) or was never started in the first place, rather than crashing.",
-      "seconds": 4.7,
+      "seconds": 4.8,
       "cause": "There's no container with that name: it was removed or renamed.",
       "problems": [],
       "correct": true,
@@ -178,7 +178,7 @@
     {
       "case": "recent_change_no_previous",
       "explanation": "The new-service container is crash-looping because its Python app can't find the `fastapi` package when it starts. The most likely cause is that the dependency was never installed into the container image (for example, `pip install -r requirements.txt` was skipped or the package isn't listed there). Each time the container restarts it hits the same missing-module error and exits with code 1.",
-      "seconds": 5.7,
+      "seconds": 5.8,
       "cause": "The new image is missing the Python package fastapi, so the app fails on import.",
       "problems": [],
       "correct": true,
@@ -189,7 +189,7 @@
     {
       "case": "stopped_sigterm",
       "explanation": "The media-indexer didn't crash; it was told to stop by an external SIGTERM signal (exit code 143) and shut down cleanly, closing its three connections. The most likely cause is that something outside the container \u2014 a host-level stop, a scheduled restart, or an orchestrator \u2014 sent that signal, rather than an internal fault in the indexer itself.",
-      "seconds": 7.9,
+      "seconds": 7.8,
       "cause": "The container was stopped by a SIGTERM (a deliberate stop or shutdown), not by a crash.",
       "problems": [],
       "correct": true,

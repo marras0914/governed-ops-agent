@@ -9,7 +9,9 @@ The point is the engineering around the model:
 - **Governed.** Every tool call goes through the gateway's allowlist and audit log, and every write needs a person's approval. *(week 2)*
 - **Tested like software.** Real incidents are the fixtures; the path the graph takes is asserted, not just the final answer. *(week 3 adds the eval suite in CI)*
 
-Status: **week 2 done** (14 of 30 days). Week 1: core graph, typed state, rule-based routing, Postgres checkpoints, a run that survives being killed mid-way, and a person approving every write (Telegram buttons or `opsagent approve`). Week 2: real Docker tools as an MCP server behind the Cordon gateway (tool allowlist, call-graph and rate rules, audit log), idempotent writes, time limits, and failures routed to a recovery step. Live on the staging box, a broken deploy was rolled back after a tap on Approve. See [docs/PLAN.md](docs/PLAN.md).
+Status: **week 3 done** (21 of 30 days). Week 3: a 32-case golden dataset (real incidents, ambiguous inputs, failing tools, planted instructions) run on every PR with `agentevals` trajectory checks and invariants; a model judge with controls, gating prompt changes; redacted LangSmith tracing for replayed runs only. The dataset found a rules bug on its first run, and a deliberately broken prompt failed its PR.
+
+Before that, week 2 (14 of 30 days): Week 1: core graph, typed state, rule-based routing, Postgres checkpoints, a run that survives being killed mid-way, and a person approving every write (Telegram buttons or `opsagent approve`). Week 2: real Docker tools as an MCP server behind the Cordon gateway (tool allowlist, call-graph and rate rules, audit log), idempotent writes, time limits, and failures routed to a recovery step. Live on the staging box, a broken deploy was rolled back after a tap on Approve. See [docs/PLAN.md](docs/PLAN.md).
 
 ```
 $ opsagent triage --fixture deploy_missing_module.json --crash-at explain     # killed: exit code 9
@@ -69,6 +71,16 @@ docker compose run --rm livetest                        # opt-in tests against t
 ```
 
 Approvals in Telegram use this project's own bot. Put `TELEGRAM_BOT_TOKEN` in `.env`, start it with `docker compose --profile bot up -d bot`, send it `/start` to learn your ids, add `TELEGRAM_CHAT_ID` (and `TELEGRAM_ALLOWED_USERS` if more than you may answer), and restart it.
+
+## Evals (week 3)
+
+```
+pytest tests/test_dataset.py                       # the 32 cases: trajectory (agentevals), proposal, writes, invariants
+python -m evals.judge --explainer hermes-qwen38    # where the models are: writes evals/results/judge-latest.{md,json}
+python -m evals.langsmith_sync                     # with LANGSMITH_API_KEY: the dataset as a LangSmith experiment
+```
+
+A change to the prompt fails CI until `evals.judge` passes on it and its report is committed. The latest report: [evals/results/judge-latest.md](evals/results/judge-latest.md).
 
 ## Run it
 
