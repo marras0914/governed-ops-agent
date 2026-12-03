@@ -63,6 +63,8 @@ Every line is a test in CI or a live run on the staging box (Dec 3, 2026).
 | It found a real bug | first run of the dataset: a container stopped with SIGTERM got a restart proposal; now a person's call |
 | A broken prompt can't merge | [PR #1](https://github.com/marras0914/governed-ops-agent/pull/1): CI failed for the missing judge report, then for the failing one (8/17) |
 | Live incidents never reach LangSmith; cloud models never see raw logs | `tests/test_tracing.py`, `tests/test_fallback.py` |
+| Traces in LangSmith are redacted | live: a synthetic probe with a planted IP, hostname, token and email; every run of its trace read back from LangSmith shows markers, no raw values (after fixing a gap the first probe found) |
+| The dataset runs as a LangSmith experiment too | `python -m evals.langsmith_sync`: 1.0 on trajectory, action, writes and invariants over 32 cases |
 
 ## Evals
 

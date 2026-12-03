@@ -37,6 +37,57 @@ def test_redaction_reaches_nested_inputs():
     assert out == {"facts": {"logs": ["from [ip]", "ok"]}, "n": 3, "tags": ("[host]",)}
 
 
+RAW = ["192.168.77.10", "nas.example.lan", "someone@example.org", "sk-test-ABCDEFGHIJKLMNOPQRSTUV0123456789"]
+
+
+def probe_state():
+    from opsagent.state import ContainerFacts, Incident, TriageState
+
+    return TriageState(incident=Incident(container="probe-app", reported="probe"),
+                       facts=ContainerFacts(status="exited", logs=[f"connecting to {RAW[0]}:5432 on {RAW[1]}",
+                                                                   f"admin {RAW[2]} notified", f"token={RAW[3]}"]))
+
+
+def test_the_run_state_is_redacted_too():
+    """The graph's steps pass the state as a Pydantic object; it must not slip through as-is."""
+    import json
+
+    out = json.dumps(tracing.redact({"input": probe_state(), "nested": [probe_state()], "other": object()}), default=str)
+    assert not [r for r in RAW if r in out]
+    assert "[ip]" in out and "probe-app" in out
+
+
+def test_what_the_tracer_would_send_is_redacted_for_every_step(monkeypatch):
+    """End to end in-process: run the graph with the real LangChainTracer and record what its client would post."""
+    import json
+
+    from langchain_core.tracers.langchain import LangChainTracer
+
+    from opsagent.graph import build_graph
+    from opsagent.tools.docker_read import FixtureReader
+
+    sent = []
+
+    class Recording:
+        """Stands in for langsmith.Client: applies the same hide_* functions tracing.client() configures."""
+
+        def create_run(self, **run):
+            sent.append(json.dumps([tracing.redact(run.get("inputs")), tracing.redact(run.get("outputs"))], default=str))
+
+        def update_run(self, run_id, **run):
+            sent.append(json.dumps([tracing.redact(run.get("inputs")), tracing.redact(run.get("outputs"))], default=str))
+
+        def __getattr__(self, name):
+            return lambda *a, **k: None
+
+    s = probe_state()
+    g = build_graph(FixtureReader({"facts": s.facts.model_dump(mode="json")}))
+    g.invoke(s, {"callbacks": [LangChainTracer(client=Recording(), project_name="t")]})
+    LangChainTracer(client=Recording()).wait_for_futures() if hasattr(LangChainTracer, "wait_for_futures") else None
+    assert sent, "the tracer posted runs"
+    assert not [r for blob in sent for r in RAW if r in blob]
+
+
 def test_live_runs_are_never_traced_to_the_cloud(monkeypatch):
     monkeypatch.setenv("LANGSMITH_API_KEY", "test-key-not-real")
     assert tracing.callbacks(live=True) == []

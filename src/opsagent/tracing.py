@@ -17,6 +17,8 @@ import re
 from functools import lru_cache
 from importlib.metadata import PackageNotFoundError, version
 
+from pydantic import BaseModel
+
 PROJECT = "governed-ops-agent"
 MASK = "[redacted]"
 
@@ -38,16 +40,23 @@ REDACTIONS: list[tuple[re.Pattern[str], str]] = [
 
 
 def redact(value):
-    """The same structure, with anything identifying replaced. Applied to every input, output and metadata dict."""
+    """The same structure, with anything identifying replaced. Applied to every input, output and metadata dict.
+
+    Nothing passes through unexamined: the graph's steps carry Pydantic objects (the run's state), which become
+    dicts and are redacted like everything else, and any other object is turned into redacted text."""
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
     if isinstance(value, str):
         for pattern, repl in REDACTIONS:
             value = pattern.sub(repl, value)
         return value
+    if isinstance(value, BaseModel):
+        return redact(value.model_dump(mode="json"))
     if isinstance(value, dict):
-        return {k: redact(v) for k, v in value.items()}
-    if isinstance(value, (list, tuple)):
-        return type(value)(redact(v) for v in value)
-    return value
+        return {redact(k) if isinstance(k, str) else k: redact(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return [redact(v) for v in value] if isinstance(value, (set, frozenset)) else type(value)(redact(v) for v in value)
+    return redact(str(value))
 
 
 def disable_automatic_tracing() -> None:
