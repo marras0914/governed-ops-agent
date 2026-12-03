@@ -17,11 +17,22 @@ def dsn() -> str | None:
     return os.environ.get("OPSAGENT_DB") or None
 
 
+# The only Python types a checkpoint may turn back into. With LANGGRAPH_STRICT_MSGPACK=true (set in compose and CI),
+# anything else found in the database is refused rather than imported.
+ALLOWED_TYPES = [("opsagent.state", name) for name in
+                 ("TriageState", "Incident", "ContainerFacts", "Diagnosis", "Proposal", "Approval", "Category", "Action")]
+
+
 @contextmanager
 def postgres_saver(conn: str):
     from langgraph.checkpoint.postgres import PostgresSaver
+    from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
+    from psycopg import Connection
+    from psycopg.rows import dict_row
 
-    with PostgresSaver.from_conn_string(conn) as saver:
+    # The same connection settings PostgresSaver.from_conn_string uses, plus our serializer allowlist.
+    with Connection.connect(conn, autocommit=True, prepare_threshold=0, row_factory=dict_row) as c:
+        saver = PostgresSaver(c, serde=JsonPlusSerializer(allowed_msgpack_modules=ALLOWED_TYPES))
         saver.setup()  # creates the checkpoint tables the first time; a no-op after
         yield saver
 

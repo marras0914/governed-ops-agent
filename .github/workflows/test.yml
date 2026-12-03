@@ -21,6 +21,7 @@ jobs:
           --health-cmd "pg_isready -U opsagent -d opsagent" --health-interval 5s --health-timeout 5s --health-retries 10
     env:
       OPSAGENT_DB: postgresql://opsagent:ci-only-password@localhost:5432/opsagent
+      LANGGRAPH_STRICT_MSGPACK: "true"   # fails the tests if a checkpoint holds a type checkpoint.py doesn't allow
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

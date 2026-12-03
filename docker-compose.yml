@@ -36,6 +36,7 @@ services:
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
       TELEGRAM_ALLOWED_USERS: ${TELEGRAM_ALLOWED_USERS:-}
+      LANGGRAPH_STRICT_MSGPACK: "true"   # checkpoints may only hold the types listed in checkpoint.py
     volumes:
       - .:/app
 
