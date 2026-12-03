@@ -32,6 +32,18 @@ def test_a_bad_deploy_is_one_incident_however_long_it_loops():
     assert a.thread_id == b.thread_id == "triage/demo-app/2026-12-03T17:47Z" and a.live
 
 
+def test_the_api_and_cli_key_a_live_incident_like_the_watcher():
+    from opsagent.state import ContainerFacts
+    from opsagent.watch import live_incident
+
+    class Reader:
+        def inspect(self, name):
+            return ContainerFacts(status="restarting", created_at="2026-12-03T17:47:12+00:00")
+
+    watcher = incident_for({"name": "demo-app", "status": "restarting"}, "2026-12-03T17:47:12+00:00", NOW)
+    assert live_incident(Reader(), "demo-app", "api", NOW).thread_id == watcher.thread_id
+
+
 def test_an_old_container_going_bad_is_one_incident_per_day():
     c = {"name": "kb-web", "status": "running", "health": "unhealthy"}
     assert incident_for(c, "2026-10-01T08:00:00+00:00", NOW).thread_id == "triage/kb-web/2026-12-03"

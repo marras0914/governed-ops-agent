@@ -33,7 +33,6 @@ def source(a):
         incident = Incident.model_validate(data["incident"])
         reader = FixtureReader(data)
     else:
-        incident = Incident(container=a.container, reported="manual run", live=True)
         gw = runs.gateway()
         if gw is not None:
             from .tools.gateway import GatewayReader
@@ -41,6 +40,12 @@ def source(a):
             reader = GatewayReader(gw)
         else:
             reader = DockerReader()
+        if not getattr(a, "started", None):
+            from .watch import live_incident
+
+            # keyed like the watcher's, so one breakage is one run whoever starts it
+            return reader, live_incident(reader, a.container, reported="manual run")
+        incident = Incident(container=a.container, reported="manual run", live=True)
     if getattr(a, "started", None):
         incident.started = a.started
     elif not incident.started:

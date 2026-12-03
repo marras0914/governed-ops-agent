@@ -28,11 +28,23 @@ def in_trouble(c: dict) -> bool:
     return c.get("status") in ("exited", "dead") and code not in (None, 0) and code not in STOPPED_BY_SIGNAL
 
 
+def started_for(created: datetime | str | None, now: datetime) -> str:
+    """The incident key for a live container: its creation time if it was recreated within the last day, else the
+    day. The watcher, the API and the CLI all use this, so one breakage is one run whoever notices it first."""
+    if isinstance(created, str):
+        created = datetime.fromisoformat(created)
+    return f"{created:%Y-%m-%dT%H:%MZ}" if created and now - created <= RECENT else f"{now:%Y-%m-%d}"
+
+
+def live_incident(reader, name: str, reported: str, now: datetime | None = None) -> Incident:
+    """A live incident keyed like the watcher's (reads the container once for its creation time)."""
+    created = reader.inspect(name).created_at
+    return Incident(container=name, reported=reported, started=started_for(created, now or datetime.now(UTC)), live=True)
+
+
 def incident_for(c: dict, created_at: str | None, now: datetime) -> Incident:
-    created = datetime.fromisoformat(created_at) if created_at else None
-    started = f"{created:%Y-%m-%dT%H:%MZ}" if created and now - created <= RECENT else f"{now:%Y-%m-%d}"
     why = c["status"] if c.get("health") in (None, "none") else f"{c['status']}, {c['health']}"
-    return Incident(container=c["name"], reported=f"watch: {why}", started=started, live=True)
+    return Incident(container=c["name"], reported=f"watch: {why}", started=started_for(created_at, now), live=True)
 
 
 def check(gw, explain_factory=ModelExplainer, now: datetime | None = None, log=print) -> list[dict]:

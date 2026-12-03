@@ -91,8 +91,10 @@ def create_app(token: str) -> FastAPI:
             if gw is None:
                 raise HTTPException(503, "no gateway configured (CORDON_URL); live containers are only reached through it")
             from .tools.gateway import GatewayReader
+            from .watch import live_incident
 
-            reader, incident = GatewayReader(gw), Incident(container=req.container, reported="api", live=True)
+            reader = GatewayReader(gw)
+            incident = live_incident(reader, req.container, reported="api")  # the watcher's key: one run per breakage
         from datetime import UTC, datetime
 
         incident.started = req.started or incident.started or datetime.now(UTC).strftime("%Y-%m-%dT%H:%MZ")
