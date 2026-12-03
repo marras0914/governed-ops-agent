@@ -1,0 +1,86 @@
+"""Typed state for the triage graph.
+
+Everything the graph knows is in TriageState. Nodes return partial updates; `path` is appended to (a reducer), so a
+finished run carries its own trajectory, which the tests assert on.
+"""
+
+from __future__ import annotations
+
+import operator
+from datetime import datetime
+from enum import StrEnum
+from typing import Annotated
+
+from pydantic import BaseModel, Field
+
+
+class Incident(BaseModel):
+    """What started the run: which container, and what the trigger saw."""
+
+    container: str
+    reported: str = ""
+
+
+class ContainerFacts(BaseModel):
+    """What the read-only tools found. No judgment here, only observations."""
+
+    exists: bool = True
+    status: str = ""  # running, restarting, exited, created, paused, dead
+    exit_code: int | None = None
+    restart_count: int = 0
+    health: str = "none"  # healthy, unhealthy, starting, none
+    oom_killed: bool = False
+    image: str = ""
+    previous_image: str | None = None  # what a rollback would go back to, if anything
+    created_at: datetime | None = None  # when the container was last (re)created
+    observed_at: datetime | None = None
+    logs: list[str] = Field(default_factory=list)  # the last lines, oldest first; untrusted text
+
+
+class Category(StrEnum):
+    HEALTHY = "healthy"
+    MISSING = "missing"
+    OUT_OF_MEMORY = "out_of_memory"
+    CRASH_LOOP = "crash_loop"
+    UNHEALTHY = "unhealthy"
+    EXITED_ERROR = "exited_error"
+    UNKNOWN = "unknown"
+
+
+class Diagnosis(BaseModel):
+    """What the rules concluded, with the evidence they used."""
+
+    category: Category
+    signatures: list[str] = Field(default_factory=list)  # matched log signatures, e.g. "missing_module"
+    recent_change: bool = False  # recreated within the policy's window
+    evidence: list[str] = Field(default_factory=list)  # short facts, for the person and the explanation
+
+
+class Action(StrEnum):
+    NONE = "none"
+    RESTART = "restart"
+    ROLLBACK = "rollback"
+    ESCALATE = "escalate"  # hand it to a person; the agent changes nothing
+
+
+WRITE_ACTIONS = frozenset({Action.RESTART, Action.ROLLBACK})
+
+
+class Proposal(BaseModel):
+    """What the policy allows the agent to propose. Writes always need a person's approval."""
+
+    action: Action
+    reason: str
+
+    @property
+    def needs_approval(self) -> bool:
+        return self.action in WRITE_ACTIONS
+
+
+class TriageState(BaseModel):
+    incident: Incident
+    facts: ContainerFacts | None = None
+    diagnosis: Diagnosis | None = None
+    explanation: str = ""
+    proposal: Proposal | None = None
+    path: Annotated[list[str], operator.add] = Field(default_factory=list)

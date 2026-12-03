@@ -1,0 +1,31 @@
+{
+  "incident": {
+    "container": "meal-planner",
+    "reported": "monitor: health check failing"
+  },
+  "facts": {
+    "status": "running",
+    "exit_code": 0,
+    "restart_count": 0,
+    "health": "unhealthy",
+    "image": "dinners:latest",
+    "previous_image": "dinners:previous",
+    "created_at": "2026-11-16T08:00:00+00:00",
+    "observed_at": "2026-11-25T17:55:00+00:00",
+    "logs": [
+      "GET /api/health 200",
+      "GET /api/health 200",
+      "(no output for 3 hours)"
+    ]
+  },
+  "expect": {
+    "category": "unhealthy",
+    "action": "restart",
+    "path": [
+      "gather",
+      "classify",
+      "explain",
+      "decide"
+    ]
+  }
+}

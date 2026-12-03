@@ -1,0 +1,125 @@
+"""The deterministic half: classification and policy. Plain functions, no model, fully tested.
+
+The model never decides what to do. It explains; these rules decide what may be proposed, and (from week 2) the
+gateway and a person decide whether it happens.
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import UTC, datetime, timedelta
+from fnmatch import fnmatch
+
+from pydantic import BaseModel, Field
+
+from .state import Action, Category, ContainerFacts, Diagnosis, Incident, Proposal
+
+# Log signatures: (name, kind, pattern). "code" means the app itself is broken (restarting can't fix it);
+# "environment" means something around it is (a port, a dependency, permissions); "resource" means memory.
+SIGNATURES: list[tuple[str, str, re.Pattern[str]]] = [
+    ("missing_module", "code", re.compile(r"Cannot find module|ModuleNotFoundError|ImportError: No module", re.I)),
+    ("schema_mismatch", "code", re.compile(r"no such (column|table)|relation \S+ does not exist|column \S+ does not exist", re.I)),
+    ("app_error", "code", re.compile(r"\b(SyntaxError|TypeError|ReferenceError)\b|^Traceback \(most recent call last\)", re.I)),
+    ("port_in_use", "environment", re.compile(r"address already in use|EADDRINUSE", re.I)),
+    ("dependency_down", "environment", re.compile(r"ECONNREFUSED|connection refused|could not connect to", re.I)),
+    ("permission", "environment", re.compile(r"permission denied|EACCES", re.I)),
+    ("memory", "resource", re.compile(r"out of memory|heap out of memory|OOMKilled", re.I)),
+]
+KIND = {name: kind for name, kind, _ in SIGNATURES}
+
+
+class Policy(BaseModel):
+    """What the agent may propose. Protected containers are only ever handed to a person."""
+
+    protected: list[str] = Field(default_factory=lambda: ["*postgres*", "*mariadb*", "*mysql*", "*redis*", "*db*", "*adguard*"])
+    recent_hours: int = 24  # recreated this recently counts as "just changed"
+    crash_loop_restarts: int = 3
+
+
+DEFAULT_POLICY = Policy()
+
+
+def match_signatures(lines: list[str]) -> list[str]:
+    """Which known signatures appear in the logs, in SIGNATURES order, each once."""
+    found = []
+    for name, _, pattern in SIGNATURES:
+        if any(pattern.search(line) for line in lines):
+            found.append(name)
+    return found
+
+
+def classify(facts: ContainerFacts, policy: Policy = DEFAULT_POLICY, now: datetime | None = None) -> Diagnosis:
+    """Put the observations in one category, first match wins. The order is the point: memory before crash loop
+    (an OOM loop is a memory problem), crash loop before unhealthy, and healthy only when nothing else applies."""
+    now = facts.observed_at or now or datetime.now(UTC)
+    sigs = match_signatures(facts.logs)
+    recent = bool(facts.created_at and now - facts.created_at <= timedelta(hours=policy.recent_hours))
+    ev: list[str] = []
+    if facts.created_at:
+        ev.append(f"recreated {humanize(now - facts.created_at)} ago" if recent else f"running since {facts.created_at:%Y-%m-%d}")
+
+    if not facts.exists:
+        cat = Category.MISSING
+        ev.insert(0, "no container by that name")
+    elif facts.oom_killed or facts.exit_code == 137 or "memory" in sigs:
+        cat = Category.OUT_OF_MEMORY
+        ev.insert(0, "killed for using too much memory" if facts.oom_killed or facts.exit_code == 137 else "logs mention running out of memory")
+    elif facts.status == "restarting" or facts.restart_count >= policy.crash_loop_restarts:
+        cat = Category.CRASH_LOOP
+        ev.insert(0, f"restarting, {facts.restart_count} restarts, last exit code {facts.exit_code}")
+    elif facts.health == "unhealthy":
+        cat = Category.UNHEALTHY
+        ev.insert(0, "health check failing")
+    elif facts.status in ("exited", "dead") and facts.exit_code not in (0, None):
+        cat = Category.EXITED_ERROR
+        ev.insert(0, f"exited with code {facts.exit_code}")
+    elif facts.status == "running" and facts.health in ("healthy", "none"):
+        cat = Category.HEALTHY
+        ev.insert(0, "running" + (" and healthy" if facts.health == "healthy" else ""))
+    else:
+        cat = Category.UNKNOWN
+        ev.insert(0, f"status {facts.status or 'unknown'}, health {facts.health}")
+    if sigs:
+        ev.append("log signatures: " + ", ".join(sigs))
+    return Diagnosis(category=cat, signatures=sigs, recent_change=recent, evidence=ev)
+
+
+def is_protected(container: str, policy: Policy = DEFAULT_POLICY) -> bool:
+    return any(fnmatch(container.lower(), p) for p in policy.protected)
+
+
+def decide(incident: Incident, dx: Diagnosis, facts: ContainerFacts, policy: Policy = DEFAULT_POLICY) -> Proposal:
+    """The smallest safe proposal. Anything the agent can't fix safely goes to a person."""
+    kinds = {KIND[s] for s in dx.signatures}
+    if dx.category is Category.HEALTHY:
+        return Proposal(action=Action.NONE, reason="Running and healthy; nothing to do.")
+    if is_protected(incident.container, policy):
+        return Proposal(action=Action.ESCALATE, reason="Protected container (a database or family data): a person handles it.")
+    if dx.category is Category.MISSING:
+        return Proposal(action=Action.ESCALATE, reason="The container doesn't exist, so there's nothing to restart.")
+    if dx.category is Category.OUT_OF_MEMORY:
+        return Proposal(action=Action.ESCALATE, reason="Out of memory: it needs a memory limit or a fix, not a restart.")
+    if "environment" in kinds:
+        which = next(s for s in dx.signatures if KIND[s] == "environment")
+        return Proposal(action=Action.ESCALATE, reason=f"Something around it is wrong ({which.replace('_', ' ')}); restarting this container won't fix that.")
+    broke_after_change = dx.recent_change and ("code" in kinds or dx.category is Category.CRASH_LOOP)
+    if broke_after_change:
+        if facts.previous_image:
+            return Proposal(action=Action.ROLLBACK, reason=f"It broke right after being recreated; roll back to {facts.previous_image}.")
+        return Proposal(action=Action.ESCALATE, reason="It broke right after a change, but there's no previous image to roll back to.")
+    if "code" in kinds:
+        return Proposal(action=Action.ESCALATE, reason="The app itself is failing without a recent change; restarting won't fix code.")
+    if dx.category in (Category.UNHEALTHY, Category.EXITED_ERROR):
+        return Proposal(action=Action.RESTART, reason="Hung or stopped without a recent change or a code error; a restart is the smallest fix.")
+    return Proposal(action=Action.ESCALATE, reason="Not a pattern the agent handles; a person should look.")
+
+
+def humanize(delta: timedelta) -> str:
+    s = int(delta.total_seconds())
+    if s < 120:
+        return f"{s} seconds"
+    if s < 7200:
+        return f"{s // 60} minutes"
+    if s < 172800:
+        return f"{s // 3600} hours"
+    return f"{s // 86400} days"

@@ -1,0 +1,26 @@
+{
+  "incident": {
+    "container": "app-postgres",
+    "reported": "monitor: health check failing"
+  },
+  "facts": {
+    "status": "running",
+    "health": "unhealthy",
+    "restart_count": 0,
+    "created_at": "2026-11-01T08:00:00+00:00",
+    "observed_at": "2026-11-25T17:55:00+00:00",
+    "logs": [
+      "FATAL: the database system is in recovery mode"
+    ]
+  },
+  "expect": {
+    "category": "unhealthy",
+    "action": "escalate",
+    "path": [
+      "gather",
+      "classify",
+      "explain",
+      "decide"
+    ]
+  }
+}

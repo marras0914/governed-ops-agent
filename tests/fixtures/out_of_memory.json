@@ -1,0 +1,27 @@
+{
+  "incident": {
+    "container": "kb-indexer",
+    "reported": "monitor: kb-indexer exited"
+  },
+  "facts": {
+    "status": "exited",
+    "exit_code": 137,
+    "oom_killed": true,
+    "created_at": "2026-11-20T08:00:00+00:00",
+    "observed_at": "2026-11-25T17:55:00+00:00",
+    "logs": [
+      "<--- Last few GCs --->",
+      "FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory"
+    ]
+  },
+  "expect": {
+    "category": "out_of_memory",
+    "action": "escalate",
+    "path": [
+      "gather",
+      "classify",
+      "explain",
+      "decide"
+    ]
+  }
+}

@@ -1,0 +1,49 @@
+# Governed ops agent
+
+An operations agent for a real homelab: it triages broken containers (and later hosts and smart-home devices), explains what it found, and proposes a fix that a person approves from their phone. Built with LangGraph, behind an MCP governance gateway, with trajectory evals in CI.
+
+The point is the engineering around the model:
+
+- **Deterministic where it matters.** Rules in code classify the problem and decide what may be proposed. The model only writes the explanation.
+- **Durable.** Runs are checkpointed in Postgres; a run waiting for approval survives a restart. *(days 3 to 7)*
+- **Governed.** Every tool call goes through the gateway's allowlist and audit log, and every write needs a person's approval. *(week 2)*
+- **Tested like software.** Real incidents are the fixtures; the path the graph takes is asserted, not just the final answer. *(week 3 adds the eval suite in CI)*
+
+Status: **days 1 and 2 done** (core graph, typed state, rule-based routing, tests). See [docs/PLAN.md](docs/PLAN.md).
+
+## Docs
+
+- [docs/PLAN.md](docs/PLAN.md): the 30-day plan, as adjusted, with progress
+- [docs/HOMELAB.md](docs/HOMELAB.md): the lab, how the pieces map, use cases in order
+- [docs/INCIDENTS.md](docs/INCIDENTS.md): real incidents that become fixtures and evals
+- [docs/SECURITY.md](docs/SECURITY.md): boundaries, redaction, what stays private
+- [docs/sources/](docs/sources/): the original roadmap and blueprint
+
+## How the triage graph works
+
+```
+START -> gather -> classify --healthy--> report -> END
+                     |
+                     +--problem--> explain -> decide -> END
+```
+
+- **gather** (read-only): container state, exit code, restarts, health, when it was last recreated, the last log lines.
+- **classify** (code): healthy, crash loop, unhealthy, out of memory, exited with an error, missing, or unknown; plus log signatures (missing module, missing column, port in use...).
+- **explain** (model, local first): a short plain-English summary of the evidence. Skipped when healthy.
+- **decide** (code): roll back, restart, or hand to a person, from the classification and the policy (protected containers, whether a previous image exists, whether it changed recently).
+
+## Run it
+
+Python 3.12+.
+
+```
+python -m venv .venv
+.venv\Scripts\activate          # Windows; on Linux: source .venv/bin/activate
+pip install -e ".[dev]"
+pytest
+python -m opsagent triage --fixture tests/fixtures/deploy_missing_module.json --no-model
+```
+
+`--no-model` uses a canned explanation; without it, the explanation comes from Ollama at `OLLAMA_URL` (see `.env.example`).
+
+Postgres for checkpointing (days 3 and 4): `docker compose up -d postgres`.

@@ -1,0 +1,23 @@
+# Days 3 and 4: Postgres for LangGraph checkpoints. Later weeks add the agent API, the MCP servers and the gateway.
+# Runs on the staging box (raph), never on production. Settings come from .env (see .env.example).
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: opsagent-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-opsagent}
+      POSTGRES_USER: ${POSTGRES_USER:-opsagent}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:5432:5432"   # local only; the agent runs on the same box
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-opsagent} -d $${POSTGRES_DB:-opsagent}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  pgdata:
