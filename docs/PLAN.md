@@ -7,7 +7,7 @@ A governed operations agent for a real homelab, built with LangGraph and LangSmi
 3. **Observability and trajectory evals:** agent behavior is tested like software, with a pass/fail gate in CI.
 4. **Containerized production control:** one command brings the whole stack up.
 
-The original roadmap is in [sources/30-day-roadmap.md](sources/30-day-roadmap.md). This file is the working version, changed to fit the lab and the tools that already exist. Check items off here as they land.
+It started from a generic 30-day agent-engineering roadmap. This file is the working version, changed to fit the lab and the tools that already exist; the table below records each change and why.
 
 ## What changed from the original roadmap, and why
 

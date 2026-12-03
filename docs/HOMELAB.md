@@ -1,6 +1,6 @@
 # The homelab as the testbed
 
-The original blueprint is in [sources/homelab-blueprint.md](sources/homelab-blueprint.md). This is the version for the lab that actually exists.
+How the plan maps onto the lab that actually exists.
 
 ## What's in the lab
 

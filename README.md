@@ -143,3 +143,7 @@ python -m opsagent triage --fixture tests/fixtures/deploy_missing_module.json --
 - [docs/INCIDENTS.md](docs/INCIDENTS.md): the real incidents behind the fixtures
 - [docs/HOMELAB.md](docs/HOMELAB.md): the lab and how the pieces map
 - [evals/](evals/): the dataset, the harness, the judge, the LangSmith sync
+
+## License
+
+MIT, see [LICENSE](LICENSE).
