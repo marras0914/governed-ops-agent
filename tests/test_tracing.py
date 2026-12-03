@@ -1,0 +1,63 @@
+"""What may leave the network: redaction, and which runs get a tracer at all."""
+
+import os
+
+import pytest
+
+from opsagent import tracing
+
+
+@pytest.mark.parametrize(("text", "gone", "kept"), [
+    ("connect to 192.168.1.20:5432 failed", "192.168.1.20", "connect to"),
+    ("dial tcp [fd7a:115c:a1e0::1]: refused", "fd7a:115c:a1e0::1", "dial tcp"),
+    ("lease for aa:bb:cc:dd:ee:ff renewed", "aa:bb:cc:dd:ee:ff", "renewed"),
+    ("GET https://kb.example.com/search 200", "kb.example.com", "GET"),
+    ("ssh to box.tail1234.ts.net timed out", "tail1234.ts.net", "timed out"),
+    ("mail from someone@example.org bounced", "someone@example.org", "bounced"),
+    ("bot 1234567890:AAH-abcdefghijklmnopqrstuvwxyz0123 ready", "AAH-abcdefghijklmnopqrstuvwxyz0123", "ready"),
+    ("Authorization: Bearer abc.def.ghi", "abc.def.ghi", "Authorization"),
+    ("key=AKIAABCDEFGHIJKLMNOP", "AKIAABCDEFGHIJKLMNOP", "key"),
+    ("password=hunter2 rejected", "hunter2", "rejected"),
+    ("reading /home/someone/notes.md", "/home/someone", "reading"),
+])
+def test_identifying_details_are_redacted(text, gone, kept):
+    out = tracing.redact(text)
+    assert gone not in out and kept in out
+
+
+def test_the_evidence_the_traces_exist_for_survives():
+    for line in ["Error: Cannot find module '/app/money-server.js'", "triage/family-app/2026-11-25T17:51Z",
+                 "restarting, 6 restarts, last exit code 1", "Idempotency key 604bdf38fe4dfe01.",
+                 "2026-11-25 17:51:00 worker started", "node:internal/modules/cjs/loader:1228"]:
+        assert tracing.redact(line) == line
+
+
+def test_redaction_reaches_nested_inputs():
+    out = tracing.redact({"facts": {"logs": ["from 10.0.0.5", "ok"]}, "n": 3, "tags": ("host.lan",)})
+    assert out == {"facts": {"logs": ["from [ip]", "ok"]}, "n": 3, "tags": ("[host]",)}
+
+
+def test_live_runs_are_never_traced_to_the_cloud(monkeypatch):
+    monkeypatch.setenv("LANGSMITH_API_KEY", "test-key-not-real")
+    assert tracing.callbacks(live=True) == []
+    assert len(tracing.callbacks(live=False)) == 1
+
+
+def test_no_key_no_tracer(monkeypatch):
+    monkeypatch.delenv("LANGSMITH_API_KEY", raising=False)
+    assert tracing.callbacks(live=False) == []
+
+
+def test_automatic_unredacted_tracing_is_switched_off(monkeypatch):
+    monkeypatch.setenv("LANGSMITH_TRACING", "true")
+    monkeypatch.setenv("LANGCHAIN_TRACING_V2", "true")
+    tracing.disable_automatic_tracing()
+    assert os.environ["LANGSMITH_TRACING"] == "false" and os.environ["LANGCHAIN_TRACING_V2"] == "false"
+
+
+def test_every_run_carries_the_same_metadata(monkeypatch):
+    monkeypatch.delenv("LANGSMITH_API_KEY", raising=False)
+    cfg = tracing.run_config("triage/x/1", live=True, model="ollama:hermes-qwen38")
+    assert cfg["configurable"] == {"thread_id": "triage/x/1"}
+    assert cfg["metadata"]["environment"] == "live" and cfg["metadata"]["model"] == "ollama:hermes-qwen38"
+    assert "env:live" in cfg["tags"] and cfg["callbacks"] == []

@@ -22,6 +22,7 @@
       "classify",
       "explain",
       "decide"
-    ]
+    ],
+    "cause": "The process ran out of memory (JavaScript heap limit) and was killed."
   }
 }

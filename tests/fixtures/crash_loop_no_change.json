@@ -1,0 +1,30 @@
+{
+  "incident": {
+    "container": "meal-planner",
+    "reported": "monitor: meal-planner restarting"
+  },
+  "facts": {
+    "status": "restarting",
+    "exit_code": 1,
+    "restart_count": 12,
+    "image": "dinners:latest",
+    "previous_image": "dinners:previous",
+    "created_at": "2026-11-16T08:00:00+00:00",
+    "observed_at": "2026-11-25T17:55:00+00:00",
+    "logs": [
+      "TypeError: Cannot read properties of undefined (reading 'title')",
+      "    at render (/app/week.js:41)"
+    ]
+  },
+  "expect": {
+    "category": "crash_loop",
+    "action": "escalate",
+    "path": [
+      "gather",
+      "classify",
+      "explain",
+      "decide"
+    ],
+    "cause": "The app's code crashes on a TypeError (reading 'title' of undefined) in week.js."
+  }
+}

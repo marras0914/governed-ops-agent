@@ -25,6 +25,7 @@
       "classify",
       "explain",
       "decide"
-    ]
+    ],
+    "cause": "The app's code expects a database column (counted) that the existing database doesn't have: a schema mismatch."
   }
 }

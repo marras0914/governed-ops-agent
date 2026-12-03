@@ -14,7 +14,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest==9.2.0"]
+dev = ["pytest==9.2.0", "agentevals==0.0.9"]
+# Week 3: the model judge (evals/judge.py) and LangSmith experiments (evals/langsmith_sync.py).
+evals = ["openevals==0.2.5", "langsmith==0.16.6"]
 # Days 3 and 4: checkpoints in Postgres.
 postgres = ["langgraph-checkpoint-postgres==3.2.1", "psycopg[binary]==3.3.9"]
 
@@ -30,4 +32,4 @@ packages = ["src/opsagent"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src"]
+pythonpath = ["src", "."]

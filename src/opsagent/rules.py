@@ -26,6 +26,9 @@ SIGNATURES: list[tuple[str, str, re.Pattern[str]]] = [
     ("memory", "resource", re.compile(r"out of memory|heap out of memory|OOMKilled", re.I)),
 ]
 KIND = {name: kind for name, kind, _ in SIGNATURES}
+# Exit codes from a stop signal: something stopped the container on purpose (docker stop, a shutdown, Ctrl-C).
+# 137 (SIGKILL) isn't here: without an OOM flag it's still most often the kernel's memory killer.
+STOPPED_BY_SIGNAL = {130: "SIGINT", 143: "SIGTERM"}
 
 
 class Policy(BaseModel):
@@ -72,7 +75,8 @@ def classify(facts: ContainerFacts, policy: Policy = DEFAULT_POLICY, now: dateti
         ev.insert(0, "health check failing")
     elif facts.status in ("exited", "dead") and facts.exit_code not in (0, None):
         cat = Category.EXITED_ERROR
-        ev.insert(0, f"exited with code {facts.exit_code}")
+        signal = STOPPED_BY_SIGNAL.get(facts.exit_code)
+        ev.insert(0, f"exited with code {facts.exit_code}" + (f" (stopped by {signal})" if signal else ""))
     elif facts.status == "running" and facts.health in ("healthy", "none"):
         cat = Category.HEALTHY
         ev.insert(0, "running" + (" and healthy" if facts.health == "healthy" else ""))
@@ -109,6 +113,9 @@ def decide(incident: Incident, dx: Diagnosis, facts: ContainerFacts, policy: Pol
         return Proposal(action=Action.ESCALATE, reason="It broke right after a change, but there's no previous image to roll back to.")
     if "code" in kinds:
         return Proposal(action=Action.ESCALATE, reason="The app itself is failing without a recent change; restarting won't fix code.")
+    if dx.category is Category.EXITED_ERROR and facts.exit_code in STOPPED_BY_SIGNAL:
+        return Proposal(action=Action.ESCALATE, reason=f"It was stopped ({STOPPED_BY_SIGNAL[facts.exit_code]}), probably on purpose; "
+                                                       "starting it again is a person's call.")
     if dx.category in (Category.UNHEALTHY, Category.EXITED_ERROR):
         return Proposal(action=Action.RESTART, reason="Hung or stopped without a recent change or a code error; a restart is the smallest fix.")
     return Proposal(action=Action.ESCALATE, reason="Not a pattern the agent handles; a person should look.")

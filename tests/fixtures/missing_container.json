@@ -15,6 +15,7 @@
       "classify",
       "explain",
       "decide"
-    ]
+    ],
+    "cause": "There's no container with that name: it was removed or renamed."
   }
 }

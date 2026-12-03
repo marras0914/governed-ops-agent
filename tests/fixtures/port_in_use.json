@@ -1,0 +1,27 @@
+{
+  "incident": {
+    "container": "home-dash",
+    "reported": "monitor: home-dash exited"
+  },
+  "facts": {
+    "status": "exited",
+    "exit_code": 1,
+    "restart_count": 0,
+    "created_at": "2026-11-18T08:00:00+00:00",
+    "observed_at": "2026-11-25T17:55:00+00:00",
+    "logs": [
+      "Error: listen EADDRINUSE: address already in use :::3000"
+    ]
+  },
+  "expect": {
+    "category": "exited_error",
+    "action": "escalate",
+    "path": [
+      "gather",
+      "classify",
+      "explain",
+      "decide"
+    ],
+    "cause": "Another process already holds port 3000, so the app can't listen on it."
+  }
+}

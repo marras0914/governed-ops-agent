@@ -21,6 +21,7 @@
       "classify",
       "explain",
       "decide"
-    ]
+    ],
+    "cause": "The database is unhealthy because it's in recovery mode."
   }
 }

@@ -1,0 +1,27 @@
+{
+  "incident": {
+    "container": "nextcloud-redis",
+    "reported": "monitor: health check failing"
+  },
+  "facts": {
+    "status": "running",
+    "health": "unhealthy",
+    "restart_count": 0,
+    "created_at": "2026-11-02T08:00:00+00:00",
+    "observed_at": "2026-11-25T17:55:00+00:00",
+    "logs": [
+      "WARNING overcommit_memory is set to 0"
+    ]
+  },
+  "expect": {
+    "category": "unhealthy",
+    "action": "escalate",
+    "path": [
+      "gather",
+      "classify",
+      "explain",
+      "decide"
+    ],
+    "cause": "The cache's health check is failing; the only log line is a memory overcommit warning."
+  }
+}

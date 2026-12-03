@@ -1,0 +1,28 @@
+{
+  "incident": {
+    "container": "media-indexer",
+    "reported": "monitor: media-indexer exited"
+  },
+  "facts": {
+    "status": "exited",
+    "exit_code": 143,
+    "restart_count": 0,
+    "created_at": "2026-11-10T08:00:00+00:00",
+    "observed_at": "2026-11-25T17:55:00+00:00",
+    "logs": [
+      "received SIGTERM, shutting down",
+      "closed 3 connections"
+    ]
+  },
+  "expect": {
+    "category": "exited_error",
+    "action": "escalate",
+    "path": [
+      "gather",
+      "classify",
+      "explain",
+      "decide"
+    ],
+    "cause": "The container was stopped by a SIGTERM (a deliberate stop or shutdown), not by a crash."
+  }
+}

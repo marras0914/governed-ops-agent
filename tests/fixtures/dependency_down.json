@@ -21,6 +21,7 @@
       "classify",
       "explain",
       "decide"
-    ]
+    ],
+    "cause": "A service it depends on refused the connection; this container itself is fine."
   }
 }

@@ -29,6 +29,7 @@
       "classify",
       "explain",
       "decide"
-    ]
+    ],
+    "cause": "The new image is missing the file /app/money-server.js that the app requires, so it crashes on start."
   }
 }

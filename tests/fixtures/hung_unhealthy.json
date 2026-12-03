@@ -26,6 +26,7 @@
       "classify",
       "explain",
       "decide"
-    ]
+    ],
+    "cause": "The app stopped answering its health check for hours without crashing: it's hung."
   }
 }
