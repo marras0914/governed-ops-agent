@@ -31,6 +31,20 @@ def test_incident(path):
     assert out.explanation
 
 
+def test_a_failed_read_stops_in_recover_without_guessing():
+    class Refusing:
+        def inspect(self, name):
+            raise RuntimeError("get_container: [cordon] blocked by policy")
+
+    told = []
+    graph = build_graph(Refusing(), on_recover=lambda s: told.append(s.outcome))
+    out = TriageState.model_validate(graph.invoke(TriageState(incident=Incident(container="family-app"))))
+    assert out.path == ["gather", "recover"]
+    assert out.diagnosis is None and out.proposal is None, "no classification from facts it doesn't have"
+    assert out.outcome.startswith("Stopped while reading the container: get_container: [cordon] blocked by policy.")
+    assert told == [out.outcome], "the person is told"
+
+
 def test_one_thread_per_incident():
     a = Incident(container="family-app", started="2026-11-25T17:51Z")
     assert a.thread_id == "triage/family-app/2026-11-25T17:51Z"
@@ -75,6 +89,14 @@ def test_a_failing_model_falls_back_to_a_plain_explanation():
     out = run(data, ModelExplainer(Down()))
     assert "crash loop" in out.explanation and "TimeoutError" in out.explanation
     assert out.proposal.action.value == "rollback"
+
+
+def test_empty_model_settings_mean_the_defaults(monkeypatch):
+    # docker compose passes settings missing from .env as empty strings
+    monkeypatch.setenv("OLLAMA_URL", "")
+    monkeypatch.setenv("OLLAMA_MODEL", "")
+    m = ModelExplainer().model
+    assert m.model == "hermes-qwen38" and m.base_url == "http://localhost:11434"
 
 
 def test_logs_reach_the_model_as_marked_data():

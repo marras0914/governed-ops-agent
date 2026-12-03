@@ -21,6 +21,7 @@ class Incident(BaseModel):
     container: str
     reported: str = ""
     started: str = ""  # ISO time the trigger first saw the problem
+    live: bool = False  # a real container (True) or a replayed fixture; only live incidents are ever written to
 
     @property
     def thread_id(self) -> str:
@@ -99,5 +100,7 @@ class TriageState(BaseModel):
     explanation: str = ""
     proposal: Proposal | None = None
     approval: Approval | None = None
-    outcome: str = ""  # what happened after the decision (days 5-7: what would have been done)
+    outcome: str = ""  # what happened after the decision
+    error: str = ""  # a step that failed (a tool refused, timed out or broke); the run goes to `recover`
+    failed_step: str = ""
     path: Annotated[list[str], operator.add] = Field(default_factory=list)

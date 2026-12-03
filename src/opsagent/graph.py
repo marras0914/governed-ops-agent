@@ -1,18 +1,23 @@
 """The triage graph.
 
-    START -> gather -> classify --healthy--> report -> END
-                          |
-                          +--problem--> explain -> decide --no write--> END
-                                                     |
-                                                     +--restart / rollback--> approve --yes--> act -> END
-                                                                                  |
-                                                                                  +--no--> closed -> END
+    START -> gather --fails--> recover -> END
+               |
+               +-> classify --healthy--> report -> END
+                      |
+                      +--problem--> explain -> decide --no write--> END
+                                                 |
+                                                 +--restart / rollback--> approve --yes--> act --fails--> recover -> END
+                                                                              |              |
+                                                                              +--no--> closed  +-> END
 
 Every route is a conditional edge in code. The model runs only in `explain`, and only when something is wrong.
 `approve` pauses the run with interrupt() until a person answers (Telegram or the CLI); the answer is checked against
 the Approval schema and anything else counts as a reject. Pausing needs a checkpointer, so without one the graph
-stops after `decide` (a diagnosis only). `act` doesn't change anything yet: week 2 adds the write tools behind the
-gateway; for now it records what it would do and the idempotency key that will stop a replay from doing it twice.
+stops after `decide` (a diagnosis only).
+
+`act` carries out the approved action through the gateway (`writer`, see tools/gateway.py) with the run's idempotency
+key, so a replayed `act` can't do it twice; with no writer it only records what it would do. A tool that's refused,
+times out or breaks in `gather` or `act` sends the run to `recover`, which says where it stopped and changes nothing.
 
 `crash_at` exists for the resume test: the process dies (no cleanup, like kill -9) as that step starts.
 """
@@ -60,7 +65,8 @@ def approval_request(state: TriageState) -> dict:
 
 def build_graph(reader: ContainerReader, explainer: Explainer = plain, policy: Policy = DEFAULT_POLICY,
                 clock: Callable[[], datetime] = lambda: datetime.now(UTC), checkpointer=None, crash_at: str | None = None,
-                ask_approval: bool | None = None):
+                ask_approval: bool | None = None, writer: Callable[[str, str, str], dict] | None = None,
+                on_recover: Callable[[TriageState], None] | None = None):
     ask = checkpointer is not None if ask_approval is None else ask_approval
 
     def step(name: str, fn):
@@ -73,7 +79,13 @@ def build_graph(reader: ContainerReader, explainer: Explainer = plain, policy: P
         return dies
 
     def gather(s: TriageState):
-        return {"facts": reader.inspect(s.incident.container), "path": ["gather"]}
+        try:
+            return {"facts": reader.inspect(s.incident.container), "path": ["gather"]}
+        except Exception as e:  # a refused or failed read: stop cleanly in `recover` rather than crash the run
+            return {"error": str(e), "failed_step": "gather", "path": ["gather"]}
+
+    def route_after_gather(s: TriageState) -> Literal["classify", "recover"]:
+        return "recover" if s.error else "classify"
 
     def classify_node(s: TriageState):
         return {"diagnosis": classify(s.facts, policy, now=clock()), "path": ["classify"]}
@@ -103,25 +115,47 @@ def build_graph(reader: ContainerReader, explainer: Explainer = plain, policy: P
         return "act" if s.approval.decision == "approve" else "closed"
 
     def act(s: TriageState):
-        verb = VERB[s.proposal.action]
-        return {"outcome": f"Approved by {s.approval.by}. Would {verb} {s.incident.container} now; the write tools arrive "
-                           f"in week 2. Idempotency key {idempotency_key(s)}.", "path": ["act"]}
+        verb, key = VERB[s.proposal.action], idempotency_key(s)
+        if writer is None or not s.incident.live:
+            why = "a replayed incident" if not s.incident.live else "no gateway set up"
+            return {"outcome": f"Approved by {s.approval.by}. Would {verb} {s.incident.container} now ({why}, so nothing "
+                               f"was changed). Idempotency key {key}.", "path": ["act"]}
+        try:
+            r = writer(s.proposal.action.value, s.incident.container, key)
+        except Exception as e:
+            return {"error": str(e), "failed_step": "act", "path": ["act"]}
+        again = " (already done earlier under the same key; not repeated)" if r.get("already_done") else ""
+        return {"outcome": f"Approved by {s.approval.by}. {r.get('message', 'Done.')}{again} Idempotency key {key}.", "path": ["act"]}
+
+    def route_after_act(s: TriageState) -> Literal["recover", "__end__"]:
+        return "recover" if s.error else END
 
     def closed(s: TriageState):
         why = f": {s.approval.reason}" if s.approval.reason else ""
         return {"outcome": f"Rejected by {s.approval.by}{why}. Nothing was changed.", "path": ["closed"]}
 
+    def recover(s: TriageState):
+        where = {"gather": "reading the container", "act": "carrying out the approved action"}.get(s.failed_step, s.failed_step)
+        out = {"outcome": f"Stopped while {where}: {s.error}. Nothing more was done; a person should look.", "path": ["recover"]}
+        if on_recover:
+            try:
+                on_recover(s.model_copy(update=out))
+            except Exception:
+                pass  # telling the person is best effort; the outcome is saved either way
+        return out
+
     g = StateGraph(TriageState)
     for name, fn in [("gather", gather), ("classify", classify_node), ("report", report), ("explain", explain),
-                     ("decide", decide_node), ("approve", approve), ("act", act), ("closed", closed)]:
+                     ("decide", decide_node), ("approve", approve), ("act", act), ("closed", closed), ("recover", recover)]:
         g.add_node(name, step(name, fn))
     g.add_edge(START, "gather")
-    g.add_edge("gather", "classify")
+    g.add_conditional_edges("gather", route_after_gather, {"classify": "classify", "recover": "recover"})
     g.add_conditional_edges("classify", route_after_classify, {"report": "report", "explain": "explain"})
     g.add_edge("explain", "decide")
     g.add_edge("report", END)
     g.add_conditional_edges("decide", route_after_decide, {"approve": "approve", END: END})
     g.add_conditional_edges("approve", route_after_approve, {"act": "act", "closed": "closed"})
-    g.add_edge("act", END)
+    g.add_conditional_edges("act", route_after_act, {"recover": "recover", END: END})
     g.add_edge("closed", END)
+    g.add_edge("recover", END)
     return g.compile(checkpointer=checkpointer)

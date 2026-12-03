@@ -14,6 +14,7 @@ from typing import Protocol
 from ..state import ContainerFacts
 
 LOG_LINES = 50
+PREVIOUS_LABEL = "opsagent.previous-image"
 
 
 class ContainerReader(Protocol):
@@ -59,7 +60,8 @@ class DockerReader:
             health=(st.get("Health") or {}).get("Status", "none"),
             oom_killed=bool(st.get("OOMKilled")),
             image=a.get("Config", {}).get("Image", ""),
-            previous_image=None,  # the engine doesn't know; week 2's deploy-aware tool will
+            # The deploy records what it replaced in a label; without one, there's nothing to roll back to.
+            previous_image=(a.get("Config", {}).get("Labels") or {}).get(PREVIOUS_LABEL) or None,
             created_at=_ts(a.get("Created")),
             observed_at=now,
             logs=raw[-LOG_LINES:],

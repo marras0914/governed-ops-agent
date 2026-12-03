@@ -49,8 +49,9 @@ class ModelExplainer:
         if model is None:
             from langchain_ollama import ChatOllama
 
-            model = ChatOllama(base_url=os.environ.get("OLLAMA_URL", "http://localhost:11434"),
-                               model=os.environ.get("OLLAMA_MODEL", "hermes-qwen38"), temperature=0.2,
+            # `or`, not a get() default: compose passes unset settings through as empty strings.
+            model = ChatOllama(base_url=os.environ.get("OLLAMA_URL") or "http://localhost:11434",
+                               model=os.environ.get("OLLAMA_MODEL") or "hermes-qwen38", temperature=0.2,
                                client_kwargs={"timeout": 120})
         self.model = model
 

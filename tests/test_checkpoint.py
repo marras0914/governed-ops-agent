@@ -25,7 +25,7 @@ FIX = Path(__file__).parent / "fixtures" / "deploy_missing_module.json"
 
 
 def cli(*args):
-    env = {k: v for k, v in os.environ.items() if not k.startswith("TELEGRAM_")}  # tests never message a real chat
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("TELEGRAM_", "CORDON_"))}  # tests never message a real chat
     return subprocess.run([sys.executable, "-m", "opsagent", *args], capture_output=True, text=True, env=env, timeout=120)
 
 

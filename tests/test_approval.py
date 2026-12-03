@@ -93,7 +93,7 @@ def test_nothing_to_write_never_pauses(name):
 
 
 def cli(*args):
-    env = {k: v for k, v in os.environ.items() if not k.startswith("TELEGRAM_")}  # the CLI path, no Telegram
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("TELEGRAM_", "CORDON_"))}  # the CLI path, no Telegram
     return subprocess.run([sys.executable, "-m", "opsagent", *args], capture_output=True, text=True, env=env, timeout=120)
 
 

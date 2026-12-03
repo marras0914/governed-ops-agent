@@ -9,7 +9,7 @@ The point is the engineering around the model:
 - **Governed.** Every tool call goes through the gateway's allowlist and audit log, and every write needs a person's approval. *(week 2)*
 - **Tested like software.** Real incidents are the fixtures; the path the graph takes is asserted, not just the final answer. *(week 3 adds the eval suite in CI)*
 
-Status: **week 1 done**: core graph, typed state, rule-based routing, Postgres checkpoints, a run that survives being killed mid-way, and a person approving every write (Telegram buttons or `opsagent approve`). See [docs/PLAN.md](docs/PLAN.md).
+Status: **week 2 done** (14 of 30 days). Week 1: core graph, typed state, rule-based routing, Postgres checkpoints, a run that survives being killed mid-way, and a person approving every write (Telegram buttons or `opsagent approve`). Week 2: real Docker tools as an MCP server behind the Cordon gateway (tool allowlist, call-graph and rate rules, audit log), idempotent writes, time limits, and failures routed to a recovery step. Live on the staging box, a broken deploy was rolled back after a tap on Approve. See [docs/PLAN.md](docs/PLAN.md).
 
 ```
 $ opsagent triage --fixture deploy_missing_module.json --crash-at explain     # killed: exit code 9
@@ -32,13 +32,17 @@ proposal: rollback (needs approval)
 ## How the triage graph works
 
 ```
-START -> gather -> classify --healthy--> report -> END
-                     |
-                     +--problem--> explain -> decide --no write--> END
-                                                |
-                                                +--restart / rollback--> approve --yes--> act -> END
-                                                                            |
-                                                                            +--no--> closed -> END
+START -> gather --ok--> classify --healthy--> report -> END
+           |               |
+           |               +--problem--> explain -> decide --no write--> END
+           |                                          |
+           |                                          +--restart / rollback--> approve --no--> closed -> END
+           |                                                                      |
+           |                                                                      +--yes--> act --done--> END
+           |                                                                                 |
+           +--read failed------------------------------------------------------> recover <---+ write failed or blocked
+                                                                                   |
+                                                                                  END
 ```
 
 - **gather** (read-only): container state, exit code, restarts, health, when it was last recreated, the last log lines.
@@ -46,7 +50,23 @@ START -> gather -> classify --healthy--> report -> END
 - **explain** (model, local first): a short plain-English summary of the evidence. Skipped when healthy.
 - **decide** (code): roll back, restart, or hand to a person, from the classification and the policy (protected containers, whether a previous image exists, whether it changed recently).
 - **approve** (person): a restart or rollback pauses the run (`interrupt()`, saved in Postgres) until someone answers in Telegram or with `opsagent approve`. The answer must fit the `Approval` schema; anything else is a reject.
-- **act** / **closed**: approved, it records the action and its idempotency key (the real write tools come in week 2, behind the gateway); rejected, nothing changes.
+- **act** / **closed**: approved, it calls the write tool through the gateway with the run's idempotency key (fixture runs only record what they would do); rejected, nothing changes.
+- **recover**: any failed read or write (blocked by the gateway, refused by the server, unreachable, timed out) stops here: the run records the failed step and the error, tells the person in Telegram, and does nothing more.
+
+## The gateway (week 2)
+
+```
+agent / bot --HTTP + token--> Cordon (allowlist, call graph, rate limit, audit) --stdio--> docker-ops --> Docker
+```
+
+The agent and the bot have no Docker access of their own. With `CORDON_URL` set (the compose file sets it), `triage --container NAME` reads through the gateway and an approved write goes through it too. On the staging box, with `CORDON_GATEWAY_TOKEN` in `.env`:
+
+```
+docker compose up -d gateway
+docker compose run --rm demo broken                     # a throwaway app that crash-loops after a bad deploy
+docker compose run --rm agent triage --container demo-app   # proposes a rollback and asks in Telegram
+docker compose run --rm livetest                        # opt-in tests against the real gateway (~2.5 min)
+```
 
 Approvals in Telegram use this project's own bot. Put `TELEGRAM_BOT_TOKEN` in `.env`, start it with `docker compose --profile bot up -d bot`, send it `/start` to learn your ids, add `TELEGRAM_CHAT_ID` (and `TELEGRAM_ALLOWED_USERS` if more than you may answer), and restart it.
 

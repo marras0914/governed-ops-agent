@@ -24,6 +24,7 @@ services:
   # and the GPU box on the LAN. The checkout is mounted, so code changes need no rebuild.
   agent: &agent
     build: .
+    image: opsagent-agent   # one image for agent, bot, demo and livetest, so one build updates them all
     profiles: ["cli"]
     network_mode: host
     depends_on:
@@ -37,8 +38,30 @@ services:
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
       TELEGRAM_ALLOWED_USERS: ${TELEGRAM_ALLOWED_USERS:-}
       LANGGRAPH_STRICT_MSGPACK: "true"   # checkpoints may only hold the types listed in checkpoint.py
+      CORDON_URL: http://127.0.0.1:7777/mcp   # the only way to the lab: through the gateway
+      CORDON_GATEWAY_TOKEN: ${CORDON_GATEWAY_TOKEN:-}
     volumes:
       - .:/app
+
+  # Cordon, the MCP gateway, with the docker-ops tool server behind it (deploy/cordon.config.js). Listens on
+  # 127.0.0.1:7777 only. It holds the Docker socket, which is root-equivalent on this box: that's why the policy,
+  # the server's own checks and a person's approval all sit in front of it. Audit log: ./audit/cordon-audit.log
+  gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile.gateway
+    container_name: opsagent-gateway
+    restart: unless-stopped
+    network_mode: host
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      OPSAGENT_DB: postgresql://${POSTGRES_USER:-opsagent}:${POSTGRES_PASSWORD}@127.0.0.1:5432/${POSTGRES_DB:-opsagent}
+      CORDON_GATEWAY_TOKEN: ${CORDON_GATEWAY_TOKEN:?set CORDON_GATEWAY_TOKEN in .env}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./audit:/audit
 
   # The approval bot: long-polls Telegram and resumes a paused run when an allowed person taps Approve or Reject.
   # Starts once TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are in .env: `docker compose --profile bot up -d bot`.
@@ -48,6 +71,31 @@ services:
     container_name: opsagent-bot
     command: ["bot"]
     restart: unless-stopped
+
+  # Staging helpers, run on demand. They hold the Docker socket to stand up the throwaway demo-app, so they're
+  # separate services: `agent` and `bot` never get the socket and reach the lab only through the gateway.
+  #   docker compose run --rm demo broken            (or good / remove)
+  #   docker compose run --rm livetest               (the opt-in gateway tests, which redeploy demo-app)
+  demo:
+    <<: *agent
+    profiles: ["demo"]
+    entrypoint: ["python", "deploy/demo-app/demo.py"]
+    volumes:
+      - .:/app
+      - /var/run/docker.sock:/var/run/docker.sock
+  livetest:
+    <<: *agent
+    profiles: ["demo"]
+    entrypoint: ["pytest", "-v", "tests/test_gateway_live.py"]
+    environment:
+      OPSAGENT_DB: postgresql://${POSTGRES_USER:-opsagent}:${POSTGRES_PASSWORD}@127.0.0.1:5432/${POSTGRES_DB:-opsagent}
+      LANGGRAPH_STRICT_MSGPACK: "true"
+      CORDON_URL: http://127.0.0.1:7777/mcp
+      CORDON_GATEWAY_TOKEN: ${CORDON_GATEWAY_TOKEN:-}
+      OPSAGENT_GATEWAY_TESTS: "1"
+    volumes:
+      - .:/app
+      - /var/run/docker.sock:/var/run/docker.sock
 
 volumes:
   pgdata:

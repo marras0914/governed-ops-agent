@@ -31,15 +31,46 @@ class NoReader:
         raise RuntimeError("this run is past the read steps; nothing should read the container now")
 
 
+def gateway():
+    from .tools.gateway import Gateway
+
+    return Gateway.from_env()
+
+
+def writer():
+    """Approved actions go through the gateway when one is set up (CORDON_URL); otherwise they're only recorded."""
+    gw = gateway()
+    if gw is None:
+        return None
+    from .tools.gateway import GatewayWriter
+
+    return GatewayWriter(gw)
+
+
+def tell(state: TriageState) -> None:
+    """A run that stopped in `recover`: let the person know in Telegram, if it's set up."""
+    from .notify.telegram import Telegram
+
+    tg = Telegram.from_env()
+    if tg and tg.ready:
+        tg.call("sendMessage", chat_id=tg.chat_id, text=f"{state.incident.container}: {state.outcome}")
+
+
 def source(a):
-    """The reader and the incident, from a fixture or a live container."""
+    """The reader and the incident, from a fixture or a live container (through the gateway when there is one)."""
     if a.fixture:
         data = json.load(open(a.fixture, encoding="utf-8"))
         incident = Incident.model_validate(data["incident"])
         reader = FixtureReader(data)
     else:
-        incident = Incident(container=a.container, reported="manual run")
-        reader = DockerReader()
+        incident = Incident(container=a.container, reported="manual run", live=True)
+        gw = gateway()
+        if gw is not None:
+            from .tools.gateway import GatewayReader
+
+            reader = GatewayReader(gw)
+        else:
+            reader = DockerReader()
     if getattr(a, "started", None):
         incident.started = a.started
     elif not incident.started:
@@ -60,7 +91,7 @@ def summary(graph, cfg, thread: str, out: TriageState | None = None) -> dict:
         "proposal": out.proposal.action.value if out.proposal else None,
         "reason": out.proposal.reason if out.proposal else "",
         "needs_approval": out.proposal.needs_approval if out.proposal else False,
-        "status": "waiting for approval" if waiting else "done",
+        "status": "waiting for approval" if waiting else "stopped" if out.failed_step else "done",
         "approval": out.approval.model_dump() if out.approval else None,
         "outcome": out.outcome,
         "path": out.path,
@@ -70,7 +101,7 @@ def summary(graph, cfg, thread: str, out: TriageState | None = None) -> dict:
 def answer(thread: str, approval: Approval) -> dict:
     """Resume a paused run with a person's answer. Used by `approve` and by the Telegram bot."""
     with postgres_saver(dsn()) as cp:
-        graph = build_graph(NoReader(), checkpointer=cp)
+        graph = build_graph(NoReader(), checkpointer=cp, writer=writer(), on_recover=tell)
         cfg = config(thread)
         snap = graph.get_state(cfg)
         if snap.next != ("approve",):
@@ -165,7 +196,8 @@ def main(argv: list[str] | None = None) -> int:
     reader, incident = source(a)
     explainer = plain if a.no_model else ModelExplainer()
     with (postgres_saver(dsn()) if dsn() else nullcontext(None)) as cp:
-        graph = build_graph(reader, explainer, checkpointer=cp, crash_at=getattr(a, "crash_at", None))
+        graph = build_graph(reader, explainer, checkpointer=cp, crash_at=getattr(a, "crash_at", None),
+                            writer=writer(), on_recover=tell)
         if cp is None:
             print_json(summary(graph, None, incident.thread_id, TriageState.model_validate(graph.invoke(TriageState(incident=incident)))))
             return 0
