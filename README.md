@@ -44,6 +44,8 @@ pytest
 python -m opsagent triage --fixture tests/fixtures/deploy_missing_module.json --no-model
 ```
 
-`--no-model` uses a canned explanation; without it, the explanation comes from Ollama at `OLLAMA_URL` (see `.env.example`).
+`--no-model` uses a canned explanation; without it, the explanation comes from Ollama at `OLLAMA_URL` (see `.env.example`). From a machine outside the LAN, tunnel to the GPU box first, for example `ssh -N -L 11435:localhost:11434 <gpu-box-alias>`, then `OLLAMA_URL=http://localhost:11435`.
+
+First live check (Dec 3, hermes-qwen36 on the GPU box): on the deploy, migration, protected-database and dependency incidents the explanations were accurate, two or three sentences, recommended no action, and the proposals stayed with the rules. About 6 to 11 seconds each once the model was loaded.
 
 Postgres for checkpointing (days 3 and 4): `docker compose up -d postgres`.
