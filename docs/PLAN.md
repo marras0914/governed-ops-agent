@@ -29,9 +29,9 @@ Goal: the agent survives a process crash, enforces business rules in code, and p
 
 - [x] **Days 1 to 2, core graph and deterministic edges.** Python project, typed state (Pydantic), and the container triage graph: gather facts (read-only), classify by rules, explain with the model, decide by policy. Every route is a conditional edge in code; the model only writes the explanation. Tests replay real incidents and check the path the graph took. Postgres defined in `docker-compose.yml`.
 - [x] **Days 3 to 4, production checkpointing.** `PostgresSaver` with `durability="sync"`, one `thread_id` per incident (`triage/<container>/<started>`), and a test that kills a real process (`os._exit`) as `explain` starts and resumes it in a new process: `gather` and `classify` don't run again. The same incident is one run: triggering it again returns the saved result. Postgres and the agent run in Docker Compose on raph; CI runs the same tests against a Postgres service.
-- [ ] **Days 5 to 7, human in the loop.** `interrupt()` before any write, with a Pydantic schema for the approve/reject answer, resumed with `Command(resume=...)`. Approvals arrive from Telegram.
+- [x] **Days 5 to 7, human in the loop.** After `decide`, a restart or rollback pauses the run with `interrupt()`; the answer is validated against the `Approval` schema (approve or reject, who, why) and anything malformed counts as a reject. `approve` goes to `act`, which records what it would do and the idempotency key (the write tools arrive in week 2); `reject` goes to `closed`. Answers come from this project's own Telegram bot (Approve and Reject buttons; only allowed user ids; only the first tap counts) or from `opsagent approve`. *Waiting on: the bot token in raph's `.env` for the live Telegram check.*
 
-**Milestone:** start a run, reach the approval, restart the container completely, resume the same `thread_id` cleanly.
+**Milestone:** start a run, reach the approval, restart the container completely, resume the same `thread_id` cleanly. **Done in tests**: the run pauses in one container and is approved from another (`tests/test_approval.py`).
 
 ## Week 2: MCP and governance (days 8 to 14)
 

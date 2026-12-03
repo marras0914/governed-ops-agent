@@ -1,7 +1,10 @@
-"""`opsagent`: triage a container, resume a run that was cut off, or list a run's checkpoints. It never changes anything.
+"""`opsagent`: triage a container, answer a paused run, resume one that was cut off, list a run's checkpoints, or run
+the Telegram bot. Nothing here changes a container (the write tools arrive in week 2).
 
 With OPSAGENT_DB set, every step is checkpointed in Postgres under the incident's thread
-(`triage/<container>/<started>`), and `resume` continues that thread from the last saved step.
+(`triage/<container>/<started>`). A proposed restart or rollback pauses the run for a person: if Telegram is set up
+(TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID) the request goes there and the bot resumes the run on a tap; `approve` does
+the same from the command line.
 """
 
 from __future__ import annotations
@@ -12,11 +15,20 @@ import sys
 from contextlib import nullcontext
 from datetime import UTC, datetime
 
+from langgraph.types import Command
+
 from .checkpoint import DURABILITY, config, dsn, postgres_saver
 from .explain import ModelExplainer, plain
 from .graph import build_graph
-from .state import Incident, TriageState
+from .state import Approval, ContainerFacts, Incident, TriageState
 from .tools.docker_read import DockerReader, FixtureReader
+
+
+class NoReader:
+    """For answering a paused run: everything after `decide` needs no container facts."""
+
+    def inspect(self, name: str) -> ContainerFacts:
+        raise RuntimeError("this run is past the read steps; nothing should read the container now")
 
 
 def source(a):
@@ -35,7 +47,10 @@ def source(a):
     return reader, incident
 
 
-def summary(out: TriageState, thread: str) -> dict:
+def summary(graph, cfg, thread: str, out: TriageState | None = None) -> dict:
+    snap = graph.get_state(cfg) if out is None else None
+    out = out or TriageState.model_validate(snap.values)
+    waiting = bool(snap and snap.next == ("approve",))
     return {
         "thread": thread,
         "container": out.incident.container,
@@ -45,13 +60,43 @@ def summary(out: TriageState, thread: str) -> dict:
         "proposal": out.proposal.action.value if out.proposal else None,
         "reason": out.proposal.reason if out.proposal else "",
         "needs_approval": out.proposal.needs_approval if out.proposal else False,
+        "status": "waiting for approval" if waiting else "done",
+        "approval": out.approval.model_dump() if out.approval else None,
+        "outcome": out.outcome,
         "path": out.path,
     }
 
 
-def saver():
-    conn = dsn()
-    return postgres_saver(conn) if conn else nullcontext(None)
+def answer(thread: str, approval: Approval) -> dict:
+    """Resume a paused run with a person's answer. Used by `approve` and by the Telegram bot."""
+    with postgres_saver(dsn()) as cp:
+        graph = build_graph(NoReader(), checkpointer=cp)
+        cfg = config(thread)
+        snap = graph.get_state(cfg)
+        if snap.next != ("approve",):
+            raise LookupError(f"{thread} isn't waiting for an approval")
+        graph.invoke(Command(resume=approval.model_dump()), cfg, durability=DURABILITY)
+        return summary(graph, cfg, thread)
+
+
+def notify(result: dict, graph, cfg) -> None:
+    """A run that just paused for approval: send the request to Telegram, once."""
+    if result["status"] != "waiting for approval":
+        return
+    from .notify.requests import PostgresStore
+    from .notify.telegram import Telegram
+
+    tg = Telegram.from_env()
+    if tg is None or not tg.ready:
+        result["telegram"] = "not set up; answer with: opsagent approve --thread ... --decision approve|reject --by NAME"
+        return
+    request = graph.get_state(cfg).interrupts[0].value
+    result["telegram"] = "sent" if tg.ask(request, PostgresStore(dsn())) else "already sent"
+
+
+def print_json(d: dict) -> None:
+    json.dump(d, sys.stdout, indent=2)
+    print()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -64,59 +109,80 @@ def main(argv: list[str] | None = None) -> int:
         src.add_argument("--container", help="a container on the Docker engine in DOCKER_HOST")
         p.add_argument("--no-model", action="store_true", help="plain explanation instead of the local model")
 
-    t = sub.add_parser("triage", help="diagnose one container (read-only)")
+    t = sub.add_parser("triage", help="diagnose one container; a restart or rollback waits for a person")
     where(t)
     t.add_argument("--started", help="when the problem started (ISO); with the container, it names the run")
     t.add_argument("--crash-at", help="for the resume test: die as this step starts, like kill -9")
-    r = sub.add_parser("resume", help="continue a checkpointed run from its last saved step")
+    r = sub.add_parser("resume", help="continue a checkpointed run that was cut off")
     where(r)
     r.add_argument("--thread", required=True)
+    ok = sub.add_parser("approve", help="answer a run that's waiting for approval")
+    ok.add_argument("--thread", required=True)
+    ok.add_argument("--decision", required=True, choices=["approve", "reject"])
+    ok.add_argument("--by", required=True, help="who is answering")
+    ok.add_argument("--reason", default="")
     h = sub.add_parser("history", help="list a run's checkpoints, newest first")
     h.add_argument("--thread", required=True)
+    sub.add_parser("bot", help="run the Telegram bot that takes approvals (needs TELEGRAM_* and OPSAGENT_DB)")
     a = ap.parse_args(argv)
 
+    needs_db = a.cmd in ("approve", "history", "bot", "resume")
+    if needs_db and not dsn():
+        print(f"Set OPSAGENT_DB to use '{a.cmd}'.", file=sys.stderr)
+        return 2
+
     if a.cmd == "history":
-        if not dsn():
-            print("Set OPSAGENT_DB to read checkpoints.", file=sys.stderr)
-            return 2
         with postgres_saver(dsn()) as cp:
-            graph = build_graph(FixtureReader({"facts": {}}), checkpointer=cp)
+            graph = build_graph(NoReader(), checkpointer=cp)
             for snap in graph.get_state_history(config(a.thread)):
                 print(json.dumps({"step": snap.metadata.get("step"), "next": list(snap.next), "path": snap.values.get("path", [])}))
         return 0
 
+    if a.cmd == "approve":
+        try:
+            print_json(answer(a.thread, Approval(decision=a.decision, by=a.by, reason=a.reason)))
+        except LookupError as e:
+            print(str(e), file=sys.stderr)
+            return 1
+        return 0
+
+    if a.cmd == "bot":
+        from .notify.requests import PostgresStore
+        from .notify.telegram import Telegram
+
+        tg = Telegram.from_env()
+        if tg is None:
+            print("Set TELEGRAM_BOT_TOKEN to run the bot.", file=sys.stderr)
+            return 2
+        if tg.ready:
+            print(f"opsagent bot: taking approvals from {len(tg.allowed)} user(s)", flush=True)
+        else:
+            print("opsagent bot: setup mode. Send /start to the bot; put the ids it replies with in .env as "
+                  "TELEGRAM_CHAT_ID (and TELEGRAM_ALLOWED_USERS), then restart the bot.", flush=True)
+        tg.run(PostgresStore(dsn()), lambda thread, ap_: answer(thread, ap_)["outcome"], log=lambda m: print(m, flush=True))
+        return 0
+
     reader, incident = source(a)
     explainer = plain if a.no_model else ModelExplainer()
-    with saver() as cp:
-        if a.cmd == "resume":
-            if cp is None:
-                print("Set OPSAGENT_DB to resume a run.", file=sys.stderr)
-                return 2
-            graph = build_graph(reader, explainer, checkpointer=cp)
-            cfg = config(a.thread)
-            if not graph.get_state(cfg).values:
-                print(f"No saved run called {a.thread}.", file=sys.stderr)
-                return 1
-            graph.invoke(None, cfg, durability=DURABILITY)  # None = carry on from the last checkpoint
-            thread = a.thread
-        else:
-            graph = build_graph(reader, explainer, checkpointer=cp, crash_at=a.crash_at)
-            thread = incident.thread_id
-            if cp is None:
-                result = TriageState.model_validate(graph.invoke(TriageState(incident=incident)))
-                json.dump(summary(result, thread), sys.stdout, indent=2)
-                print()
-                return 0
-            cfg = config(thread)
-            # The same incident is one run: finished, it's returned as saved; cut off, it carries on; new, it starts.
-            saved = graph.get_state(cfg)
-            if not saved.values:
-                graph.invoke(TriageState(incident=incident), cfg, durability=DURABILITY)
-            elif saved.next:
-                graph.invoke(None, cfg, durability=DURABILITY)
-        out = TriageState.model_validate(graph.get_state(cfg).values)
-    json.dump(summary(out, thread), sys.stdout, indent=2)
-    print()
+    with (postgres_saver(dsn()) if dsn() else nullcontext(None)) as cp:
+        graph = build_graph(reader, explainer, checkpointer=cp, crash_at=getattr(a, "crash_at", None))
+        if cp is None:
+            print_json(summary(graph, None, incident.thread_id, TriageState.model_validate(graph.invoke(TriageState(incident=incident)))))
+            return 0
+        thread = a.thread if a.cmd == "resume" else incident.thread_id
+        cfg = config(thread)
+        saved = graph.get_state(cfg)
+        if a.cmd == "resume" and not saved.values:
+            print(f"No saved run called {thread}.", file=sys.stderr)
+            return 1
+        # The same incident is one run: new, it starts; cut off, it carries on; finished or waiting, it's shown as saved.
+        if not saved.values:
+            graph.invoke(TriageState(incident=incident), cfg, durability=DURABILITY)
+        elif saved.next and saved.next != ("approve",):
+            graph.invoke(None, cfg, durability=DURABILITY)
+        result = summary(graph, cfg, thread)
+        notify(result, graph, cfg)
+    print_json(result)
     return 0
 
 

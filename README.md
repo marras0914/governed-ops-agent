@@ -9,7 +9,7 @@ The point is the engineering around the model:
 - **Governed.** Every tool call goes through the gateway's allowlist and audit log, and every write needs a person's approval. *(week 2)*
 - **Tested like software.** Real incidents are the fixtures; the path the graph takes is asserted, not just the final answer. *(week 3 adds the eval suite in CI)*
 
-Status: **days 1 to 4 done**: core graph, typed state, rule-based routing, Postgres checkpoints, and a run that survives being killed mid-way. See [docs/PLAN.md](docs/PLAN.md).
+Status: **week 1 done**: core graph, typed state, rule-based routing, Postgres checkpoints, a run that survives being killed mid-way, and a person approving every write (Telegram buttons or `opsagent approve`). See [docs/PLAN.md](docs/PLAN.md).
 
 ```
 $ opsagent triage --fixture deploy_missing_module.json --crash-at explain     # killed: exit code 9
@@ -34,13 +34,21 @@ proposal: rollback (needs approval)
 ```
 START -> gather -> classify --healthy--> report -> END
                      |
-                     +--problem--> explain -> decide -> END
+                     +--problem--> explain -> decide --no write--> END
+                                                |
+                                                +--restart / rollback--> approve --yes--> act -> END
+                                                                            |
+                                                                            +--no--> closed -> END
 ```
 
 - **gather** (read-only): container state, exit code, restarts, health, when it was last recreated, the last log lines.
 - **classify** (code): healthy, crash loop, unhealthy, out of memory, exited with an error, missing, or unknown; plus log signatures (missing module, missing column, port in use...).
 - **explain** (model, local first): a short plain-English summary of the evidence. Skipped when healthy.
 - **decide** (code): roll back, restart, or hand to a person, from the classification and the policy (protected containers, whether a previous image exists, whether it changed recently).
+- **approve** (person): a restart or rollback pauses the run (`interrupt()`, saved in Postgres) until someone answers in Telegram or with `opsagent approve`. The answer must fit the `Approval` schema; anything else is a reject.
+- **act** / **closed**: approved, it records the action and its idempotency key (the real write tools come in week 2, behind the gateway); rejected, nothing changes.
+
+Approvals in Telegram use this project's own bot. Put `TELEGRAM_BOT_TOKEN` in `.env`, start it with `docker compose --profile bot up -d bot`, send it `/start` to learn your ids, add `TELEGRAM_CHAT_ID` (and `TELEGRAM_ALLOWED_USERS` if more than you may answer), and restart it.
 
 ## Run it
 

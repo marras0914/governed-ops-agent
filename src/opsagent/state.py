@@ -9,7 +9,7 @@ from __future__ import annotations
 import operator
 from datetime import datetime
 from enum import StrEnum
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
@@ -84,10 +84,20 @@ class Proposal(BaseModel):
         return self.action in WRITE_ACTIONS
 
 
+class Approval(BaseModel):
+    """A person's answer to a proposed write. Anything that doesn't fit this shape counts as a reject."""
+
+    decision: Literal["approve", "reject"]
+    by: str = Field(min_length=1, max_length=80)
+    reason: str = Field(default="", max_length=500)
+
+
 class TriageState(BaseModel):
     incident: Incident
     facts: ContainerFacts | None = None
     diagnosis: Diagnosis | None = None
     explanation: str = ""
     proposal: Proposal | None = None
+    approval: Approval | None = None
+    outcome: str = ""  # what happened after the decision (days 5-7: what would have been done)
     path: Annotated[list[str], operator.add] = Field(default_factory=list)

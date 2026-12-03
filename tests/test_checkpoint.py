@@ -25,7 +25,8 @@ FIX = Path(__file__).parent / "fixtures" / "deploy_missing_module.json"
 
 
 def cli(*args):
-    return subprocess.run([sys.executable, "-m", "opsagent", *args], capture_output=True, text=True, env={**os.environ}, timeout=120)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("TELEGRAM_")}  # tests never message a real chat
+    return subprocess.run([sys.executable, "-m", "opsagent", *args], capture_output=True, text=True, env=env, timeout=120)
 
 
 def fresh_start():
@@ -43,7 +44,7 @@ def test_every_step_is_checkpointed():
         out = TriageState.model_validate(snap.values)
         assert out.path == ["gather", "classify", "explain", "decide"]
         assert out.proposal.action.value == "rollback"
-        assert snap.next == ()
+        assert snap.next == ("approve",), "a rollback waits for a person"
         steps = list(g.get_state_history(cfg))
         assert len(steps) >= 5, "input plus one checkpoint per step"
 
@@ -65,6 +66,7 @@ def test_killed_mid_run_resumes_without_redoing_finished_steps():
     out = json.loads(back.stdout)
     assert out["path"] == ["gather", "classify", "explain", "decide"], "gather and classify ran once, not again"
     assert out["proposal"] == "rollback"
+    assert out["status"] == "waiting for approval"
 
 
 def test_the_same_incident_is_one_run():

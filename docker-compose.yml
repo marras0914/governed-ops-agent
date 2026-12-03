@@ -22,7 +22,7 @@ services:
   # The agent, run on demand: `docker compose run --rm agent triage --fixture tests/fixtures/healthy.json --no-model`
   # or the tests: `docker compose run --rm --entrypoint pytest agent`. Host networking reaches Postgres on 127.0.0.1
   # and the GPU box on the LAN. The checkout is mounted, so code changes need no rebuild.
-  agent:
+  agent: &agent
     build: .
     profiles: ["cli"]
     network_mode: host
@@ -33,8 +33,20 @@ services:
       OPSAGENT_DB: postgresql://${POSTGRES_USER:-opsagent}:${POSTGRES_PASSWORD}@127.0.0.1:5432/${POSTGRES_DB:-opsagent}
       OLLAMA_URL: ${OLLAMA_URL:-}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      TELEGRAM_ALLOWED_USERS: ${TELEGRAM_ALLOWED_USERS:-}
     volumes:
       - .:/app
+
+  # The approval bot: long-polls Telegram and resumes a paused run when an allowed person taps Approve or Reject.
+  # Starts once TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are in .env: `docker compose --profile bot up -d bot`.
+  bot:
+    <<: *agent
+    profiles: ["bot"]
+    container_name: opsagent-bot
+    command: ["bot"]
+    restart: unless-stopped
 
 volumes:
   pgdata:
