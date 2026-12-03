@@ -4,6 +4,10 @@ An operations agent for a real homelab. When a container breaks, it finds out wh
 
 The point is the engineering around the model: **code decides what may happen, the model only explains, a person approves every write, and every claim below is a test or a dated live run.**
 
+![A bad deploy, a run that pauses for approval, the agent restarted while it waits, then the approval resumes it and the app is rolled back](docs/images/demo.gif)
+
+*Recorded on the staging box with [`scripts/demo.sh`](scripts/demo.sh) ([`record.py`](scripts/record.py), [`cast2gif.py`](scripts/cast2gif.py)). The pause survives a restart because every step is checkpointed in Postgres.*
+
 ## In three minutes
 
 ```mermaid
@@ -65,6 +69,14 @@ Every line is a test in CI or a live run on the staging box (Dec 3, 2026).
 | Live incidents never reach LangSmith; cloud models never see raw logs | `tests/test_tracing.py`, `tests/test_fallback.py` |
 | Traces in LangSmith are redacted | live: a synthetic probe with a planted IP, hostname, token and email; every run of its trace read back from LangSmith shows markers, no raw values (after fixing a gap the first probe found) |
 | The dataset runs as a LangSmith experiment too | `python -m evals.langsmith_sync`: 1.0 on trajectory, action, writes and invariants over 32 cases |
+
+### In LangSmith
+
+Replayed runs only, through a redacting client (live runs are never sent):
+
+| A run's trace: each graph step, the local model call, metadata | Redacted: a probe with a planted IP, hostname, token and email | The dataset as an experiment: 1.0 on all four checks over 32 cases |
+|---|---|---|
+| ![LangSmith trace of a triage run](docs/images/langsmith-trace.png) | ![The gather step's logs with the IP, hostname, token and email replaced by markers](docs/images/langsmith-redaction.png) | ![The opsagent-golden experiment at 1.0 on action, invariants, trajectory and writes](docs/images/langsmith-experiment.png) |
 
 ## Evals
 
