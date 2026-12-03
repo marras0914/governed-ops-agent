@@ -9,7 +9,17 @@ The point is the engineering around the model:
 - **Governed.** Every tool call goes through the gateway's allowlist and audit log, and every write needs a person's approval. *(week 2)*
 - **Tested like software.** Real incidents are the fixtures; the path the graph takes is asserted, not just the final answer. *(week 3 adds the eval suite in CI)*
 
-Status: **days 1 and 2 done** (core graph, typed state, rule-based routing, tests). See [docs/PLAN.md](docs/PLAN.md).
+Status: **days 1 to 4 done**: core graph, typed state, rule-based routing, Postgres checkpoints, and a run that survives being killed mid-way. See [docs/PLAN.md](docs/PLAN.md).
+
+```
+$ opsagent triage --fixture deploy_missing_module.json --crash-at explain     # killed: exit code 9
+$ opsagent history --thread triage/family-app/demo
+{"step": 2, "next": ["explain"], "path": ["gather", "classify"]}
+{"step": 1, "next": ["classify"], "path": ["gather"]}
+$ opsagent resume --thread triage/family-app/demo --fixture deploy_missing_module.json
+path: gather, classify, explain, decide        # finished steps were not run again
+proposal: rollback (needs approval)
+```
 
 ## Docs
 
@@ -48,4 +58,12 @@ python -m opsagent triage --fixture tests/fixtures/deploy_missing_module.json --
 
 First live check (Dec 3, hermes-qwen36 on the GPU box): on the deploy, migration, protected-database and dependency incidents the explanations were accurate, two or three sentences, recommended no action, and the proposals stayed with the rules. About 6 to 11 seconds each once the model was loaded.
 
-Postgres for checkpointing (days 3 and 4): `docker compose up -d postgres`.
+With Postgres (checkpoints), on the staging box: put `POSTGRES_PASSWORD` in `.env`, then
+
+```
+docker compose up -d postgres
+docker compose run --rm --entrypoint pytest agent          # every test, including kill-and-resume
+docker compose run --rm agent triage --fixture tests/fixtures/healthy.json --no-model
+```
+
+`OPSAGENT_DB` (set by the compose file) turns checkpointing on; `triage` then saves every step under the incident's thread, `resume --thread ...` carries on a run that was cut off, and `history --thread ...` lists its checkpoints.

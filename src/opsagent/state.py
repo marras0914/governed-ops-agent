@@ -15,10 +15,17 @@ from pydantic import BaseModel, Field
 
 
 class Incident(BaseModel):
-    """What started the run: which container, and what the trigger saw."""
+    """What started the run: which container, what the trigger saw, and when the problem started (the trigger's own
+    timestamp, so the same incident always maps to the same run)."""
 
     container: str
     reported: str = ""
+    started: str = ""  # ISO time the trigger first saw the problem
+
+    @property
+    def thread_id(self) -> str:
+        """One checkpointed run per incident: the same container and start time always resume the same thread."""
+        return f"triage/{self.container}/{self.started or 'manual'}"
 
 
 class ContainerFacts(BaseModel):

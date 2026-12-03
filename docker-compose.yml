@@ -19,5 +19,22 @@ services:
       timeout: 5s
       retries: 5
 
+  # The agent, run on demand: `docker compose run --rm agent triage --fixture tests/fixtures/healthy.json --no-model`
+  # or the tests: `docker compose run --rm --entrypoint pytest agent`. Host networking reaches Postgres on 127.0.0.1
+  # and the GPU box on the LAN. The checkout is mounted, so code changes need no rebuild.
+  agent:
+    build: .
+    profiles: ["cli"]
+    network_mode: host
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      OPSAGENT_DB: postgresql://${POSTGRES_USER:-opsagent}:${POSTGRES_PASSWORD}@127.0.0.1:5432/${POSTGRES_DB:-opsagent}
+      OLLAMA_URL: ${OLLAMA_URL:-}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-}
+    volumes:
+      - .:/app
+
 volumes:
   pgdata:

@@ -31,6 +31,13 @@ def test_incident(path):
     assert out.explanation
 
 
+def test_one_thread_per_incident():
+    a = Incident(container="family-app", started="2026-11-25T17:51Z")
+    assert a.thread_id == "triage/family-app/2026-11-25T17:51Z"
+    assert Incident(container="family-app", started="2026-11-25T17:51Z").thread_id == a.thread_id
+    assert Incident(container="family-app", started="2026-11-26T09:00Z").thread_id != a.thread_id
+
+
 def test_fixtures_cover_every_incident_kind():
     assert len(FIXTURES) >= 10, "run tests/make_fixtures.py"
 

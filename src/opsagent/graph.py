@@ -5,11 +5,14 @@
                           +--problem--> explain -> decide -> END
 
 Every route is a conditional edge in code. The model runs only in `explain`, and only when something is wrong.
-Days 3 and 4 add a Postgres checkpointer (pass `checkpointer=`); days 5 to 7 add an approval interrupt after decide.
+With a checkpointer (checkpoint.py) every step is saved; days 5 to 7 add an approval interrupt after decide.
+
+`crash_at` exists for the resume test: the process dies (no cleanup, like kill -9) as that step starts.
 """
 
 from __future__ import annotations
 
+import os
 from datetime import UTC, datetime
 from typing import Callable, Literal
 
@@ -26,7 +29,16 @@ def route_after_classify(state: TriageState) -> Literal["report", "explain"]:
 
 
 def build_graph(reader: ContainerReader, explainer: Explainer = plain, policy: Policy = DEFAULT_POLICY,
-                clock: Callable[[], datetime] = lambda: datetime.now(UTC), checkpointer=None):
+                clock: Callable[[], datetime] = lambda: datetime.now(UTC), checkpointer=None, crash_at: str | None = None):
+    def step(name: str, fn):
+        if name != crash_at:
+            return fn
+
+        def dies(s):
+            os._exit(9)
+
+        return dies
+
     def gather(s: TriageState):
         return {"facts": reader.inspect(s.incident.container), "path": ["gather"]}
 
@@ -44,11 +56,11 @@ def build_graph(reader: ContainerReader, explainer: Explainer = plain, policy: P
         return {"proposal": decide(s.incident, s.diagnosis, s.facts, policy), "path": ["decide"]}
 
     g = StateGraph(TriageState)
-    g.add_node("gather", gather)
-    g.add_node("classify", classify_node)
-    g.add_node("report", report)
-    g.add_node("explain", explain)
-    g.add_node("decide", decide_node)
+    g.add_node("gather", step("gather", gather))
+    g.add_node("classify", step("classify", classify_node))
+    g.add_node("report", step("report", report))
+    g.add_node("explain", step("explain", explain))
+    g.add_node("decide", step("decide", decide_node))
     g.add_edge(START, "gather")
     g.add_edge("gather", "classify")
     g.add_conditional_edges("classify", route_after_classify, {"report": "report", "explain": "explain"})

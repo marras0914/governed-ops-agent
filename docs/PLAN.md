@@ -28,7 +28,7 @@ If time runs short, weeks 1 and 2 are the core. A smaller eval set and a clear R
 Goal: the agent survives a process crash, enforces business rules in code, and pauses for a person without holding compute.
 
 - [x] **Days 1 to 2, core graph and deterministic edges.** Python project, typed state (Pydantic), and the container triage graph: gather facts (read-only), classify by rules, explain with the model, decide by policy. Every route is a conditional edge in code; the model only writes the explanation. Tests replay real incidents and check the path the graph took. Postgres defined in `docker-compose.yml`.
-- [ ] **Days 3 to 4, production checkpointing.** `PostgresSaver` instead of memory, a deterministic `thread_id` per incident (container + incident start), and a kill-the-process-mid-run test that resumes from the last checkpoint. Needs Docker on raph.
+- [x] **Days 3 to 4, production checkpointing.** `PostgresSaver` with `durability="sync"`, one `thread_id` per incident (`triage/<container>/<started>`), and a test that kills a real process (`os._exit`) as `explain` starts and resumes it in a new process: `gather` and `classify` don't run again. The same incident is one run: triggering it again returns the saved result. Postgres and the agent run in Docker Compose on raph; CI runs the same tests against a Postgres service.
 - [ ] **Days 5 to 7, human in the loop.** `interrupt()` before any write, with a Pydantic schema for the approve/reject answer, resumed with `Command(resume=...)`. Approvals arrive from Telegram.
 
 **Milestone:** start a run, reach the approval, restart the container completely, resume the same `thread_id` cleanly.
