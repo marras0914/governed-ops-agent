@@ -70,7 +70,8 @@ def ops(*containers):
 
 def test_reads():
     o, _ = ops(FakeContainer("demo-app", labels={"opsagent.previous-image": "demo-app:previous"}))
-    assert o.list_containers() == [{"name": "demo-app", "status": "restarting", "image": "demo-app:broken"}]
+    assert o.list_containers() == [{"name": "demo-app", "status": "restarting", "image": "demo-app:broken",
+                                    "health": "none", "exit_code": 1}]
     g = o.get_container("demo-app")
     assert g["previous_image"] == "demo-app:previous" and g["restart_count"] == 5 and "logs" not in g
     assert o.get_logs("demo-app", lines=999) == ["Error: Cannot find module '/app/server.js'"]

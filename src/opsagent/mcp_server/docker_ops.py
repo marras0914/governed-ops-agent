@@ -82,8 +82,12 @@ class DockerOps:
 
     # ---- read ----
     def list_containers(self) -> list[dict]:
-        return [{"name": c.name, "status": c.status, "image": (c.attrs.get("Config") or {}).get("Image", "")}
-                for c in self.client.containers.list(all=True)]
+        out = []
+        for c in self.client.containers.list(all=True):
+            state = c.attrs.get("State") or {}
+            out.append({"name": c.name, "status": c.status, "image": (c.attrs.get("Config") or {}).get("Image", ""),
+                        "health": (state.get("Health") or {}).get("Status", "none"), "exit_code": state.get("ExitCode")})
+        return out
 
     def get_container(self, name: str) -> dict:
         facts = self.reader.inspect(name).model_dump(mode="json")
@@ -161,7 +165,7 @@ def build_server(ops: DockerOps | None = None):
 
     @mcp.tool()
     def list_containers() -> list[dict]:
-        """Every container on this engine: name, status and image."""
+        """Every container on this engine: name, status, image, health and last exit code."""
         return ops.list_containers()
 
     @mcp.tool()

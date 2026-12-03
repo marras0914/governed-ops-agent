@@ -14,7 +14,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest==9.2.0", "agentevals==0.0.9"]
+dev = ["pytest==9.2.0", "agentevals==0.0.9", "fastapi==0.165.1", "httpx>=0.28,<1"]
+# Week 4: the HTTP API (opsagent api) and the cloud fallback models (used only when their keys are set).
+api = ["fastapi==0.165.1", "uvicorn==0.55.0"]
+cloud = ["langchain-aws==1.10.0", "langchain-anthropic==1.7.13"]
 # Week 3: the model judge (evals/judge.py) and LangSmith experiments (evals/langsmith_sync.py).
 evals = ["openevals==0.2.5", "langsmith==0.16.6"]
 # Days 3 and 4: checkpoints in Postgres.

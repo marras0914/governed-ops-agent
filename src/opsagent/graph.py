@@ -95,7 +95,8 @@ def build_graph(reader: ContainerReader, explainer: Explainer = plain, policy: P
                 "proposal": Proposal(action=Action.NONE, reason="Running and healthy; nothing to do."), "path": ["report"]}
 
     def explain(s: TriageState):
-        return {"explanation": explainer(s), "path": ["explain"]}
+        text = explainer(s)
+        return {"explanation": text, "explained_by": getattr(explainer, "last_model", ""), "path": ["explain"]}
 
     def decide_node(s: TriageState):
         return {"proposal": decide(s.incident, s.diagnosis, s.facts, policy), "path": ["decide"]}

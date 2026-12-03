@@ -98,6 +98,7 @@ class TriageState(BaseModel):
     facts: ContainerFacts | None = None
     diagnosis: Diagnosis | None = None
     explanation: str = ""
+    explained_by: str = ""  # the model that wrote the explanation ("" when it's the plain fallback)
     proposal: Proposal | None = None
     approval: Approval | None = None
     outcome: str = ""  # what happened after the decision

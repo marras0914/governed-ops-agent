@@ -1,5 +1,13 @@
-# Days 3 and 4: Postgres for LangGraph checkpoints. Later weeks add the agent API, the MCP servers and the gateway.
-# Runs on the staging box (raph), never on production. Settings come from .env (see .env.example).
+# The whole stack on the staging box (raph), never on production: `docker compose up -d`
+#
+#   postgres   checkpoints, approvals, the write ledger
+#   gateway    Cordon in front of the docker-ops tool server; the only thing holding the Docker socket
+#   api        start, follow and answer runs over HTTP (127.0.0.1:8077, bearer token)
+#   watcher    polls the engine through the gateway every minute and triages containers in trouble
+#   bot        Telegram approvals (idles if Telegram isn't set up)
+#
+# Settings and secrets come from .env (see .env.example). Ad-hoc commands use the `agent` service (profile cli), the
+# demo app and the live gateway tests use `demo` and `livetest` (profile demo).
 services:
   postgres:
     image: postgres:17-alpine
@@ -20,11 +28,11 @@ services:
       retries: 5
 
   # The agent, run on demand: `docker compose run --rm agent triage --fixture tests/fixtures/healthy.json --no-model`
-  # or the tests: `docker compose run --rm --entrypoint pytest agent`. Host networking reaches Postgres on 127.0.0.1
-  # and the GPU box on the LAN. The checkout is mounted, so code changes need no rebuild.
+  # or the tests: `docker compose run --rm --entrypoint pytest agent`. Host networking reaches Postgres and the
+  # gateway on 127.0.0.1 and the GPU box on the LAN. The checkout is mounted, so code changes need no rebuild.
   agent: &agent
     build: .
-    image: opsagent-agent   # one image for agent, bot, demo and livetest, so one build updates them all
+    image: opsagent-agent   # one image for every agent service, so one build updates them all
     profiles: ["cli"]
     network_mode: host
     depends_on:
@@ -32,14 +40,24 @@ services:
         condition: service_healthy
     environment:
       OPSAGENT_DB: postgresql://${POSTGRES_USER:-opsagent}:${POSTGRES_PASSWORD}@127.0.0.1:5432/${POSTGRES_DB:-opsagent}
-      OLLAMA_URL: ${OLLAMA_URL:-}
-      OLLAMA_MODEL: ${OLLAMA_MODEL:-}
-      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
-      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
-      TELEGRAM_ALLOWED_USERS: ${TELEGRAM_ALLOWED_USERS:-}
       LANGGRAPH_STRICT_MSGPACK: "true"   # checkpoints may only hold the types listed in checkpoint.py
       CORDON_URL: http://127.0.0.1:7777/mcp   # the only way to the lab: through the gateway
       CORDON_GATEWAY_TOKEN: ${CORDON_GATEWAY_TOKEN:-}
+      OPSAGENT_API_TOKEN: ${OPSAGENT_API_TOKEN:-}
+      OLLAMA_URL: ${OLLAMA_URL:-}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-}
+      # Cloud fallback models, only when their keys are set (they never see raw logs; see docs/SECURITY.md)
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      AWS_REGION: ${AWS_REGION:-}
+      BEDROCK_MODEL: ${BEDROCK_MODEL:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-}
+      LANGSMITH_API_KEY: ${LANGSMITH_API_KEY:-}
+      LANGSMITH_PROJECT: ${LANGSMITH_PROJECT:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      TELEGRAM_ALLOWED_USERS: ${TELEGRAM_ALLOWED_USERS:-}
     volumes:
       - .:/app
 
@@ -63,19 +81,51 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./audit:/audit
 
+  # The HTTP API (src/opsagent/api.py): 127.0.0.1:8077, every route but /health needs OPSAGENT_API_TOKEN.
+  api:
+    <<: *agent
+    profiles: []
+    container_name: opsagent-api
+    command: ["api", "--host", "127.0.0.1", "--port", "8077"]
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      gateway:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8077/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  # The trigger: every minute, list containers through the gateway and triage the ones in trouble (src/opsagent/watch.py).
+  # Stop it while running `livetest`: its reads go through the same gateway and would change what the call graph sees.
+  watcher:
+    <<: *agent
+    profiles: []
+    container_name: opsagent-watcher
+    command: ["watch", "--every", "60"]
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      gateway:
+        condition: service_started
+
   # The approval bot: long-polls Telegram and resumes a paused run when an allowed person taps Approve or Reject.
-  # Starts once TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are in .env: `docker compose --profile bot up -d bot`.
+  # Without TELEGRAM_BOT_TOKEN it says so and exits (approvals then go through the API or `opsagent approve`).
   bot:
     <<: *agent
-    profiles: ["bot"]
+    profiles: []
     container_name: opsagent-bot
     command: ["bot"]
-    restart: unless-stopped
+    restart: on-failure
 
   # Staging helpers, run on demand. They hold the Docker socket to stand up the throwaway demo-app, so they're
-  # separate services: `agent` and `bot` never get the socket and reach the lab only through the gateway.
+  # separate services: the agent services never get the socket and reach the lab only through the gateway.
   #   docker compose run --rm demo broken            (or good / remove)
-  #   docker compose run --rm livetest               (the opt-in gateway tests, which redeploy demo-app)
+  #   docker compose stop watcher && docker compose run --rm livetest && docker compose start watcher
   demo:
     <<: *agent
     profiles: ["demo"]

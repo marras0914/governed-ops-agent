@@ -87,7 +87,13 @@ class Telegram:
             self.call("answerCallbackQuery", callback_query_id=cq["id"], text="Already answered.")
             return "already answered"
         who = user.get("username") or user.get("first_name") or str(user.get("id"))
-        outcome = resume(row["thread"], Approval(decision=decision, by=who, reason="" if decision == "approve" else "Rejected in Telegram."))
+        try:
+            outcome = resume(row["thread"], Approval(decision=decision, by=who, reason="" if decision == "approve" else "Rejected in Telegram."))
+        except LookupError:  # answered first through the API or the command line
+            self.call("answerCallbackQuery", callback_query_id=cq["id"], text="Already answered elsewhere.")
+            self.call("editMessageText", chat_id=row["chat_id"], message_id=row["message_id"], parse_mode="HTML",
+                      text=f"{cq.get('message', {}).get('text', '')}\n\n<b>Already answered elsewhere.</b>")
+            return f"already answered elsewhere: {row['thread']}"
         self.call("answerCallbackQuery", callback_query_id=cq["id"], text="Approved" if decision == "approve" else "Rejected")
         self.call("editMessageText", chat_id=row["chat_id"], message_id=row["message_id"], parse_mode="HTML",
                   text=f"{cq.get('message', {}).get('text', '')}\n\n<b>{'Approved' if decision == 'approve' else 'Rejected'} by {html.escape(who)}.</b>\n{html.escape(outcome)}")

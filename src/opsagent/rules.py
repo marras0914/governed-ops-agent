@@ -34,7 +34,9 @@ STOPPED_BY_SIGNAL = {130: "SIGINT", 143: "SIGTERM"}
 class Policy(BaseModel):
     """What the agent may propose. Protected containers are only ever handed to a person."""
 
-    protected: list[str] = Field(default_factory=lambda: ["*postgres*", "*mariadb*", "*mysql*", "*redis*", "*db*", "*adguard*"])
+    # Databases, the DNS filter, and the agent's own stack (it never restarts itself).
+    protected: list[str] = Field(default_factory=lambda: ["*postgres*", "*mariadb*", "*mysql*", "*redis*", "*db*", "*adguard*",
+                                                          "opsagent-*"])
     recent_hours: int = 24  # recreated this recently counts as "just changed"
     crash_loop_restarts: int = 3
 
