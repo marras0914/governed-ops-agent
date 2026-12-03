@@ -7,16 +7,9 @@ COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
  && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
  && npm install -g @getcordon/cli@0.4.3 \
- && npm cache clean --force
-# Until Cordon's HTTP multi-session fix (one MCP session per client) is on npm: swap in core built from that branch. Only dist/
-# changes; its dependencies are the published 0.5.1's. Drop these lines and the tarball once a release has it.
-COPY deploy/vendor/getcordon-core-0.5.1+http-sessions.tgz /tmp/core.tgz
-RUN core=/usr/local/lib/node_modules/@getcordon/cli/node_modules/@getcordon/core \
- && test -d "$core/dist" \
- && tar -xzf /tmp/core.tgz -C /tmp \
- && rm -rf "$core/dist" && cp -r /tmp/package/dist "$core/dist" \
- && grep -q onsessioninitialized "$core/dist/index.js" \
- && rm -rf /tmp/package /tmp/core.tgz
+ && npm cache clean --force \
+ # cli depends on core "*"; the HTTP gateway needs core >= 0.5.2 (one MCP session per client). Fail the build otherwise.
+ && grep -q onsessioninitialized /usr/local/lib/node_modules/@getcordon/cli/node_modules/@getcordon/core/dist/index.js
 WORKDIR /app
 COPY pyproject.toml README.md ./
 COPY src ./src
