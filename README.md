@@ -127,6 +127,8 @@ POST /runs/{thread}/approval  {"decision": "approve", "by": "you"}              
 
 Telegram approvals use this project's own bot: put `TELEGRAM_BOT_TOKEN` in `.env`, send the bot `/start` to learn your ids, add `TELEGRAM_CHAT_ID`, and restart the `bot` service. Without it, the bot idles and approvals go through the API or `opsagent approve`.
 
+Teams works too, through a Workflows webhook: set `OPSAGENT_NOTIFY=teams` and `TEAMS_WEBHOOK_URL`, then run `opsagent notify-test`. Reports and approval requests arrive as cards; a request card says how to answer (the API or `opsagent approve`), because a webhook can't take button taps. See [docs/PORTING.md](docs/PORTING.md).
+
 Explanations come from Ollama (`OLLAMA_URL`, `OLLAMA_MODEL`). Kimi on Bedrock and Claude are fallbacks, used only when their keys are in `.env`; they get the evidence, redacted, never the raw logs.
 
 Without Docker, for the code and the tests (Python 3.12+):

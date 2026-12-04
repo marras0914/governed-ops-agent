@@ -12,5 +12,5 @@ CLEARED = ("LANGSMITH_API_KEY", "LANGCHAIN_API_KEY", "OPSAGENT_NOTIFY", "OPSAGEN
 def isolated_env(monkeypatch):
     for name in CLEARED:
         monkeypatch.delenv(name, raising=False)
-    for name in [k for k in os.environ if k.startswith("TELEGRAM_")]:
+    for name in [k for k in os.environ if k.startswith(("TELEGRAM_", "TEAMS_"))]:
         monkeypatch.delenv(name)

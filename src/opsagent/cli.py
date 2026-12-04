@@ -1,10 +1,11 @@
 """`opsagent`: triage a container, answer a paused run, resume one that was cut off, list a run's checkpoints, run the
-Telegram bot, watch the engine for trouble, serve the API, or check a box's setup (doctor). The run logic lives in
-runs.py; this is the shell.
+Telegram bot, watch the engine for trouble, serve the API, check a box's setup (doctor), or send a test message to
+the chat channel (notify-test). The run logic lives in runs.py; this is the shell.
 
 With OPSAGENT_DB set, every step is checkpointed in Postgres under the incident's thread
 (`triage/<container>/<started>`). A proposed restart or rollback pauses the run for a person: the chat channel
-(OPSAGENT_NOTIFY; Telegram buttons), the API, or `opsagent approve`; the first answer wins. An approved write on a
+(OPSAGENT_NOTIFY; Telegram buttons, or a Teams card saying how to answer), the API, or `opsagent approve`; the first
+answer wins. An approved write on a
 live container goes through the gateway (CORDON_URL).
 
 Every invoke carries the same run metadata (tracing.run_config); replayed runs are traced to LangSmith, redacted,
@@ -96,6 +97,7 @@ def main(argv: list[str] | None = None) -> int:
     on.add_argument("--host", default="", help="a read-only host behind the gateway (e.g. leo): report, never act")
     on.add_argument("--remote", action="store_true", help="the read-only host named in OPSAGENT_REMOTE_HOST")
     sub.add_parser("doctor", help="check this box's setup: database, policy, gateway, remote host, chat channel")
+    sub.add_parser("notify-test", help="send one test message to the chat channel (OPSAGENT_NOTIFY)")
     s = sub.add_parser("api", help="serve the HTTP API (needs OPSAGENT_API_TOKEN)")
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=8077)
@@ -128,7 +130,7 @@ def main(argv: list[str] | None = None) -> int:
         from .notify.telegram import Telegram
 
         if (ch := channel()) != "telegram":
-            print(f"Approvals channel is {ch!r} (OPSAGENT_NOTIFY): this bot is for Telegram, so it has nothing to do. "
+            print(f"The chat channel is {ch!r} (OPSAGENT_NOTIFY): this bot is for Telegram, so it has nothing to do. "
                   "Approvals go through the API or `opsagent approve`.")
             return 0
         tg = Telegram.from_env()
@@ -153,6 +155,16 @@ def main(argv: list[str] | None = None) -> int:
         from .doctor import doctor
 
         return doctor()
+
+    if a.cmd == "notify-test":
+        n = runs.notifier()
+        if n is None:
+            print("No chat channel is set up (OPSAGENT_NOTIFY, and that channel's settings).", file=sys.stderr)
+            return 1
+        n.report("opsagent: test message\n\nIf you can read this, reports and approval requests will reach this "
+                 "channel. Nothing was changed anywhere.")
+        print(f"sent ({n.name})")
+        return 0
 
     if a.cmd == "api":
         from .api import serve

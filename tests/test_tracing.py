@@ -19,6 +19,11 @@ from opsagent import tracing
     ("key=AKIAABCDEFGHIJKLMNOP", "AKIAABCDEFGHIJKLMNOP", "key"),
     ("password=hunter2 rejected", "hunter2", "rejected"),
     ("reading /home/someone/notes.md", "/home/someone", "reading"),
+    ("posting to https://prod-12.westus.logic.azure.com:443/workflows/0a1b2c/triggers/manual/paths/invoke?api-version=2016-06-01&sp=%2Ftriggers&sv=1.0&sig=Zx9_Qw-12345 failed",
+     "workflows/0a1b2c", "failed"),
+    ("posting to https://default1a2b.3c.environment.api.powerplatform.com:443/powerautomate/automations/direct/workflows/abc123/triggers/manual/paths/invoke?api-version=1&sig=Zx9_Qw-12345 ok",
+     "abc123", "ok"),
+    ("callback ...invoke?sv=1.0&sig=Zx9_Qw-12345abc", "Zx9_Qw-12345abc", "callback"),
 ])
 def test_identifying_details_are_redacted(text, gone, kept):
     out = tracing.redact(text)

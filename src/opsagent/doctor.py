@@ -90,6 +90,18 @@ def check_channel() -> tuple[str, str]:
         return FAIL, str(e)
     if ch == "none":
         return SKIP, "no chat channel: approvals go through the API or `opsagent approve`"
+    if ch == "teams":
+        from .notify.teams import TeamsWebhook, webhook_host
+
+        try:
+            teams = TeamsWebhook.from_env()
+        except ValueError as e:
+            return FAIL, str(e)
+        if teams is None:
+            return FAIL, "OPSAGENT_NOTIFY=teams but TEAMS_WEBHOOK_URL isn't set"
+        # A webhook can't be checked without posting to the channel: notify-test does that, on purpose.
+        return OK, (f"teams: webhook on {webhook_host(teams.url)} (not called; `opsagent notify-test` posts a card). "
+                    "Approvals: the API or `opsagent approve`")
     from .notify.telegram import Telegram
 
     tg = Telegram.from_env()

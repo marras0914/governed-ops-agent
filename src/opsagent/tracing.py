@@ -25,6 +25,9 @@ MASK = "[redacted]"
 # Order matters: secrets and URLs before the looser host and number patterns.
 REDACTIONS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\b\d{6,}:[A-Za-z0-9_-]{30,}\b"), "[telegram-token]"),
+    # A Teams workflow webhook URL is a secret as a whole (anyone with it can post); its sig= signature especially.
+    (re.compile(r"(?i)https?://[^\s\"'<>]*(?:\.logic\.azure\.com|\.powerplatform\.com)\b[^\s\"'<>]*"), "[teams-webhook]"),
+    (re.compile(r"(?i)([?&]sig=)[^&\s\"'<>]+"), r"\1" + MASK),
     (re.compile(r"(?i)\b(bearer|token|api[_-]?key|password|secret)(\s*[:=]\s*|\s+)\S+"), r"\1\2" + MASK),
     (re.compile(r"\b(?:sk|lsv2|xox[abp]|ghp|github_pat)[-_][A-Za-z0-9_-]{16,}\b"), "[api-key]"),
     (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "[aws-key]"),

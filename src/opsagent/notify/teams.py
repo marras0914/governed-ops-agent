@@ -1,0 +1,131 @@
+"""Reports and approval requests in Microsoft Teams, through a Workflows webhook.
+
+The agent POSTs an Adaptive Card to a Teams workflow ("Post to a channel when a webhook request is received", or the
+chat variant), which puts it in the channel or chat. Outbound only: no app registration, nothing listens. A webhook
+has no buttons that call back, so an approval request says how to answer (the API or `opsagent approve`); taps in
+Teams need a bot, which is phase 4 of docs/PORTING.md.
+
+TEAMS_WEBHOOK_URL is a secret: anyone with it can post to the channel. It's .env only, it's checked to be a Microsoft
+workflow URL (so incident text can't go to a mistyped host), and it never appears in an error, a log or a trace.
+
+Everything in a card that came from a container (names, log lines, the model's explanation) is a TextRun, which
+Teams shows as plain text: a log line can't turn into a link or formatting.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import urllib.error
+import urllib.request
+from typing import Callable
+from urllib.parse import urlsplit
+
+from .requests import RequestStore, key_for
+
+# Workflows webhooks live on one of these (the newer *.environment.api.powerplatform.com, the older *.logic.azure.com).
+WEBHOOK_HOSTS = (".logic.azure.com", ".powerplatform.com")
+MAX_TEXT = 4000  # per paragraph; a card must stay under Teams' ~28 KB message limit
+
+
+class TeamsError(RuntimeError):
+    pass
+
+
+def check_url(url: str) -> str:
+    """The webhook URL, if it's an https Microsoft workflow URL; else ValueError (which never quotes the URL)."""
+    parts = urlsplit(url.strip())
+    host = (parts.hostname or "").lower()
+    if parts.scheme != "https" or not host.endswith(WEBHOOK_HOSTS):
+        raise ValueError("TEAMS_WEBHOOK_URL must be an https Teams workflow URL (on " + " or ".join(
+            f"*{h}" for h in WEBHOOK_HOSTS) + "): copy it from the workflow's 'When a Teams webhook request is received' step")
+    return url.strip()
+
+
+def webhook_host(url: str) -> str:
+    """Only the domain the webhook is on, for doctor: e.g. *.logic.azure.com. Never the URL."""
+    host = (urlsplit(url).hostname or "").lower()
+    return next((f"*{h}" for h in WEBHOOK_HOSTS if host.endswith(h)), "?")
+
+
+def run(text: str, **style) -> dict:
+    if len(text) > MAX_TEXT:
+        text = text[:MAX_TEXT] + " [cut]"
+    return {"type": "TextRun", "text": text, **style}
+
+
+def paragraph(*runs: dict, **style) -> dict:
+    return {"type": "RichTextBlock", "inlines": list(runs), **style}
+
+
+def card(title: str, paragraphs: list[str], footer: str = "", attention: bool = False) -> dict:
+    """An Adaptive Card as the webhook expects it: a message with one card attachment."""
+    body = [paragraph(run(title, weight="Bolder", size="Medium", color="Attention" if attention else "Default"))]
+    for p in paragraphs:  # one block per line (a TextRun's own line breaks aren't reliably shown), space between paragraphs
+        lines = [line for line in p.strip().split("\n") if line.strip()]
+        body += [paragraph(run(line), spacing="Medium" if i == 0 else "None") for i, line in enumerate(lines)]
+    if footer:
+        body.append(paragraph(run(footer, isSubtle=True, italic=True), spacing="Medium"))
+    return {"type": "message", "attachments": [{
+        "contentType": "application/vnd.microsoft.card.adaptive", "contentUrl": None,
+        "content": {"$schema": "http://adaptivecards.io/schemas/adaptive-card.json", "type": "AdaptiveCard",
+                    "version": "1.4", "msteams": {"width": "Full"}, "body": body}}]}
+
+
+def report_card(text: str) -> dict:
+    """A report is the same text Telegram gets: its first line is the title, blank lines separate paragraphs."""
+    title, _, rest = text.strip().partition("\n")
+    return card(title, rest.split("\n\n"))
+
+
+def request_card(r: dict) -> dict:
+    action = {"restart": "Restart", "rollback": "Roll back"}.get(r["action"], r["action"])
+    t = r["thread"]
+    how = (f"Answer with: opsagent approve --thread {t} --decision approve|reject --by NAME\n"
+           f"or the API: POST /runs/{t}/approval. The first answer wins.")
+    return card(f"{action} {r['container']}?",
+                [f"{r['category'].replace('_', ' ')}: {'; '.join(r['evidence'])}", r["explanation"], r["reason"], how],
+                footer="Nothing changes until a person approves.", attention=True)
+
+
+class TeamsWebhook:
+    name = "teams"
+
+    def __init__(self, url: str, http: Callable[[dict], None] | None = None):
+        self.url = check_url(url)
+        self.http = http or self._http
+
+    def __repr__(self):  # never the URL
+        return f"TeamsWebhook({webhook_host(self.url)})"
+
+    @classmethod
+    def from_env(cls) -> "TeamsWebhook | None":
+        url = os.environ.get("TEAMS_WEBHOOK_URL", "")
+        return cls(url) if url.strip() else None
+
+    def _http(self, payload: dict) -> None:
+        req = urllib.request.Request(self.url, data=json.dumps(payload).encode(), headers={"content-type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=15) as r:
+                if r.status >= 300:
+                    raise TeamsError(f"the workflow answered {r.status}")
+        except urllib.error.HTTPError as e:  # its str() is only "HTTP Error 4xx: reason"; build our own anyway
+            raise TeamsError(f"the workflow answered {e.code}") from None
+        except urllib.error.URLError as e:
+            raise TeamsError(f"couldn't reach the workflow ({type(e.reason).__name__})") from None
+
+    def post(self, payload: dict) -> None:
+        self.http(payload)
+
+    def report(self, text: str) -> None:
+        self.post(report_card(text))
+
+    def ask(self, request: dict, store: RequestStore) -> bool:
+        """Post the approval request for a paused run, once. False if it was already posted. A webhook returns no
+        message id, so there's nothing to update later: the row only records that it was sent."""
+        key = key_for(request["thread"])
+        if store.get(key):
+            return False
+        self.post(request_card(request))
+        store.add(key, request["thread"], "webhook", key, channel=self.name)
+        return True

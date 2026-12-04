@@ -2,6 +2,8 @@
 
 One channel at a time, picked by OPSAGENT_NOTIFY:
   telegram  Telegram buttons (notify/telegram.py); TELEGRAM_* settings
+  teams     cards in a Teams channel or chat through a Workflows webhook (notify/teams.py); TEAMS_WEBHOOK_URL.
+            Reports and requests only: requests are answered through the API or `opsagent approve`
   none      nobody is messaged: answer through the API or `opsagent approve`
 Unset means telegram if it's set up, else none, which is what the stack did before the setting existed.
 
@@ -16,7 +18,7 @@ from __future__ import annotations
 import os
 from typing import Protocol
 
-CHANNELS = ("telegram", "none")
+CHANNELS = ("telegram", "teams", "none")
 
 
 class Notifier(Protocol):
@@ -38,10 +40,19 @@ def channel() -> str:
 
 
 def from_env() -> Notifier | None:
-    """The configured channel, ready to send, or None (not set up, or still in setup mode)."""
-    if channel() == "telegram":
+    """The configured channel, ready to send, or None (not set up, or still in setup mode). Teams chosen but without
+    a usable webhook URL is an error, like a misspelled channel: it must not quietly tell nobody."""
+    ch = channel()
+    if ch == "telegram":
         from .telegram import Telegram
 
         tg = Telegram.from_env()
         return tg if tg and tg.ready else None
+    if ch == "teams":
+        from .teams import TeamsWebhook
+
+        teams = TeamsWebhook.from_env()  # ValueError for a URL that isn't a Teams workflow
+        if teams is None:
+            raise ValueError("OPSAGENT_NOTIFY=teams but TEAMS_WEBHOOK_URL isn't set")
+        return teams
     return None

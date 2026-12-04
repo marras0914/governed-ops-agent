@@ -55,7 +55,7 @@ an app (application permissions don't allow it), so it would need a user's deleg
 ### Phase 1: no lab names in code (done Dec 4)
 
 - [x] `Notifier` protocol in `notify/` (`report(text)`, `ask(request, store) -> bool`); `runs.notify` and `tell` go
-  through it. `OPSAGENT_NOTIFY=telegram|none` picks the channel (Teams joins in phase 2). Unset means telegram if
+  through it. `OPSAGENT_NOTIFY=telegram|none` picks the channel (`teams` joined in phase 2). Unset means telegram if
   it's set up, as before. A misspelled value is an error, never silence. The summary's `telegram` key is now
   `notified`.
 - [x] Approval-request table: `channel text`, and `chat_id`/`message_id` changed from `bigint` to `text`, migrated in
@@ -80,14 +80,26 @@ an app (application permissions don't allow it), so it would need a user's deleg
 then `docker compose build gateway && docker compose up -d --remove-orphans`, and run `doctor`. Thread ids don't
 change (`triage/leo/...`), so earlier runs are still found.
 
-### Phase 2: Teams notifications (about 1 day)
+### Phase 2: Teams notifications (code done Dec 4; waiting on a test channel)
 
-- [ ] `notify/teams.py`: `TeamsWebhook(url)` posts Adaptive Cards for the three messages the agent sends today
-  (read-only report, escalation, stopped run). An approval request becomes a card that says how to answer (API or
-  `opsagent approve`), because a webhook has no buttons that call back.
-- [ ] `TEAMS_WEBHOOK_URL` in `.env.example` (secret). Redaction pattern for `*.logic.azure.com` /
-  `*.powerplatform.com` workflow URLs in `tracing.py`, with a test.
-- [ ] Tests with a fake HTTP client, as `test_telegram.py` does.
+- [x] `notify/teams.py`: `TeamsWebhook` posts an Adaptive Card for each message the agent sends (read-only report,
+  escalation, stopped run). An approval request becomes a card that says how to answer (the API or
+  `opsagent approve`), because a webhook has no buttons that call back. Text from containers and the model goes in
+  `TextRun`s, which Teams shows as typed, so a log line can't become a link.
+- [x] `OPSAGENT_NOTIFY=teams` and `TEAMS_WEBHOOK_URL` (secret) in `.env.example` and the compose file. The URL must be
+  https on `*.logic.azure.com` or `*.powerplatform.com`, so incident text can't go to a mistyped host. Teams chosen
+  without a usable URL is an error. The URL never appears in errors, logs or `repr`, and `tracing.py` redacts
+  workflow URLs and `sig=` values.
+- [x] `doctor` checks the URL without calling it. `opsagent notify-test` posts one test card, for any channel.
+- [x] Tests with a fake HTTP client (`tests/test_teams.py`). 260 pass on raph.
+- [ ] A real card in a test channel (needs a webhook URL; see below).
+
+**Setting up the webhook.** In Teams, open the channel (or chat) and choose *Workflows*, then the template **"Post
+to a channel when a webhook request is received"** (or *"...to a chat..."*). Pick the team and channel and copy the
+URL it shows. On the box: `TEAMS_WEBHOOK_URL=<url>` and `OPSAGENT_NOTIFY=teams` in `.env`, then
+`docker compose up -d`, `docker compose run --rm agent doctor` and `docker compose run --rm agent notify-test`.
+For a request card: `docker compose run --rm agent triage --fixture tests/fixtures/deploy_missing_module.json
+--no-model`, then reject it with `opsagent approve`. The Telegram bot service idles while the channel is teams.
 
 Done when a fixture run on raph with `OPSAGENT_NOTIFY=teams` puts a readable card in a test channel.
 
