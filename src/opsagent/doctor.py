@@ -1,0 +1,129 @@
+"""`opsagent doctor`: is this box set up? The first command on a new box, and the last before `docker compose up -d`.
+
+Every check only reads: nothing is restarted, no chat message is sent. Secrets are never printed, only whether they're
+set. Exits 1 if anything failed; a check that doesn't apply here (no remote host, no chat channel) is skipped.
+"""
+
+from __future__ import annotations
+
+import os
+from typing import Callable
+
+OK, FAIL, SKIP = "ok", "FAIL", "skip"
+REMOTE_WRITE_TOOLS = ("restart_container", "rollback_container", "exec_in_container")
+
+
+def check_policy() -> tuple[str, str]:
+    from .rules import DEFAULT_POLICY  # a bad policy file already stopped the process on import
+
+    where = os.environ.get("OPSAGENT_POLICY") or "built-in default"
+    return OK, f"{where}: {len(DEFAULT_POLICY.protected)} protected patterns"
+
+
+def check_database() -> tuple[str, str]:
+    from .checkpoint import dsn
+
+    if not dsn():
+        return FAIL, "OPSAGENT_DB isn't set: no checkpoints, no approvals"
+    try:
+        import psycopg
+
+        with psycopg.connect(dsn(), connect_timeout=5) as c:
+            c.execute("SELECT 1")
+    except Exception as e:
+        return FAIL, f"can't connect ({type(e).__name__})"  # the message could carry the DSN, password and all
+    return OK, "Postgres answers"
+
+
+def check_gateway(gw) -> tuple[str, str]:
+    if gw is None:
+        return FAIL, "CORDON_URL isn't set: the agent reaches containers only through the gateway"
+    if not gw.token:
+        return FAIL, "CORDON_GATEWAY_TOKEN isn't set"
+    try:
+        tools = set(gw.list_tools())
+    except Exception as e:
+        return FAIL, f"can't list tools ({type(e).__name__}): is the gateway up, and is the token right?"
+    if "list_containers" not in tools:
+        return FAIL, "the gateway doesn't offer list_containers (deploy/cordon.config.js)"
+    try:
+        n = len(gw.call("list_containers", {}))
+    except Exception as e:
+        return FAIL, f"list_containers failed: {e}"
+    return OK, f"{len(tools)} tools; the local engine has {n} containers"
+
+
+def check_remote(gw) -> tuple[str, str]:
+    name = os.environ.get("OPSAGENT_REMOTE_HOST", "").strip()
+    if not name:
+        return SKIP, "no read-only host (OPSAGENT_REMOTE_HOST)"
+    try:
+        from .tools.gateway import remote_host
+
+        remote_host()
+    except SystemExit as e:
+        return FAIL, str(e)
+    if gw is None:
+        return FAIL, "needs the gateway (CORDON_URL)"
+    try:
+        tools = set(gw.list_tools())
+    except Exception as e:
+        return FAIL, f"can't list tools ({type(e).__name__})"
+    writes = sorted(f"{name}_{t}" for t in REMOTE_WRITE_TOOLS if f"{name}_{t}" in tools)
+    if writes:
+        return FAIL, f"{name} must be read-only, but the gateway offers {', '.join(writes)}"
+    if f"{name}_list_containers" not in tools:
+        return FAIL, f"the gateway has no {name}_* tools: is OPSAGENT_REMOTE_HOST set for the gateway too?"
+    try:
+        n = len(gw.call(f"{name}_list_containers", {}))
+    except Exception as e:
+        return FAIL, f"{name}_list_containers failed: {e} (is the tunnel up? docker compose logs remote-tunnel)"
+    return OK, f"{name}: {n} containers, read-only (no write tools)"
+
+
+def check_channel() -> tuple[str, str]:
+    from .notify import channel
+
+    try:
+        ch = channel()
+    except ValueError as e:
+        return FAIL, str(e)
+    if ch == "none":
+        return SKIP, "no chat channel: approvals go through the API or `opsagent approve`"
+    from .notify.telegram import Telegram
+
+    tg = Telegram.from_env()
+    if tg is None:
+        return FAIL, "OPSAGENT_NOTIFY=telegram but TELEGRAM_BOT_TOKEN isn't set"
+    if not tg.ready:
+        return FAIL, "Telegram is in setup mode: set TELEGRAM_CHAT_ID (and TELEGRAM_ALLOWED_USERS)"
+    try:
+        me = tg.call("getMe")
+    except Exception as e:
+        return FAIL, f"the Bot API refused or didn't answer ({type(e).__name__})"
+    return OK, f"telegram: @{me.get('username', '?')}, {len(tg.allowed)} approver(s)"
+
+
+def check_api_token() -> tuple[str, str]:
+    token = os.environ.get("OPSAGENT_API_TOKEN", "")
+    if not token:
+        return SKIP, "OPSAGENT_API_TOKEN isn't set: the API won't start"
+    return (OK, "set") if len(token) >= 24 else (FAIL, "shorter than 24 characters: the API refuses it")
+
+
+def doctor(gw_factory: Callable | None = None, log=print) -> int:
+    from . import runs
+
+    gw = (gw_factory or runs.gateway)()
+    checks = [("policy", check_policy), ("database", check_database), ("gateway", lambda: check_gateway(gw)),
+              ("remote host", lambda: check_remote(gw)), ("chat channel", check_channel), ("api token", check_api_token)]
+    failed = 0
+    for name, fn in checks:
+        try:
+            status, detail = fn()
+        except Exception as e:  # one broken check mustn't hide the others
+            status, detail = FAIL, f"{type(e).__name__}: {e}"
+        failed += status == FAIL
+        log(f"{status:<4}  {name:<12}  {detail}")
+    log("all good" if not failed else f"{failed} check(s) failed")
+    return 1 if failed else 0

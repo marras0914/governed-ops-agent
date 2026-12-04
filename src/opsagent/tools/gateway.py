@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 from contextlib import asynccontextmanager
 from datetime import timedelta
 
@@ -97,9 +98,23 @@ class Gateway:
             return text
 
 
+HOST_NAME = re.compile(r"^[a-z][a-z0-9]{0,15}$")  # deploy/cordon.config.js checks the same
+
+
 def tool_prefix(host: str) -> str:
     """A read-only host's tools carry its name: leo -> leo_get_container (deploy/cordon.config.js)."""
     return f"{host}_" if host else ""
+
+
+def remote_host() -> str:
+    """The read-only host this stack watches (OPSAGENT_REMOTE_HOST): a short name, which becomes its tools' prefix and
+    part of its runs' threads. The address is elsewhere (REMOTE_SSH_HOST, the tunnel)."""
+    name = os.environ.get("OPSAGENT_REMOTE_HOST", "").strip()
+    if not name:
+        raise SystemExit("Set OPSAGENT_REMOTE_HOST in .env: the short name of the read-only host to watch (e.g. prod3).")
+    if not HOST_NAME.match(name):
+        raise SystemExit(f"OPSAGENT_REMOTE_HOST={name!r}: use 1 to 16 lowercase letters and digits, starting with a letter.")
+    return name
 
 
 class GatewayReader:

@@ -1,8 +1,9 @@
-"""Starting and answering runs: the one place the CLI, the API, the Telegram bot and the watcher go through.
+"""Starting and answering runs: the one place the CLI, the API, the chat bot and the watcher go through.
 
 A run is a stream of typed events (events.py). With OPSAGENT_DB set every step is checkpointed under the incident's
 thread, so the same incident is one run: new, it starts; cut off, it carries on; waiting or finished, it's shown as
-saved. A paused run is answered once: every channel (Telegram, the CLI, the API) first claims the answer in
+saved. People are told through one chat channel (notify/, OPSAGENT_NOTIFY). A paused run is answered once: every
+way of answering (the chat bot, the CLI, the API) first claims the answer in
 `opsagent_answers`, and only the first claim resumes the run.
 """
 
@@ -47,17 +48,17 @@ def writer():
     return GatewayWriter(gw)
 
 
-def telegram():
-    from .notify.telegram import Telegram
+def notifier():
+    """The configured channel (OPSAGENT_NOTIFY), ready to send, or None."""
+    from . import notify as channels
 
-    tg = Telegram.from_env()
-    return tg if tg and tg.ready else None
+    return channels.from_env()
 
 
 def tell(state: TriageState) -> None:
-    """A run that stopped in `recover`: let the person know in Telegram, if it's set up."""
-    if tg := telegram():
-        tg.call("sendMessage", chat_id=tg.chat_id, text=f"{state.incident.container}: {state.outcome}")
+    """A run that stopped in `recover`: let the person know, if a channel is set up."""
+    if n := notifier():
+        n.report(f"{state.incident.container}: {state.outcome}")
 
 
 def summary(out: TriageState, thread: str, waiting: bool) -> dict:
@@ -133,8 +134,8 @@ def triage(reader, incident: Incident, explainer, *, model: str = "none", thread
             events = _stream(graph, TriageState(incident=incident), cfg, thread, checkpointed=True)
         elif snap.next and snap.next != ("approve",):
             events = _stream(graph, None, cfg, thread, checkpointed=True)
-        else:  # waiting or finished: shown as saved. A waiting run still says how to answer (Telegram won't send
-            # twice); a finished escalation isn't announced again.
+        else:  # waiting or finished: shown as saved. A waiting run still says how to answer (the request isn't
+            # sent twice); a finished escalation isn't announced again.
             s = saved(graph, thread)
             if s["status"] == "waiting for approval":
                 notify(s, graph, cfg)
@@ -187,7 +188,7 @@ def begin_answer(thread: str, approval: Approval) -> Iterator[Event]:
 
 
 def answer(thread: str, approval: Approval) -> dict:
-    """Resume a paused run with a person's answer and return its summary. Used by `approve` and the Telegram bot."""
+    """Resume a paused run with a person's answer and return its summary. Used by `approve` and the chat bot."""
     last = None
     for e in begin_answer(thread, approval):
         last = e
@@ -195,26 +196,24 @@ def answer(thread: str, approval: Approval) -> dict:
 
 
 def notify(result: dict, graph, cfg) -> None:
-    """Tell the person what needs them, once per run: an approval request (Telegram buttons), or, for a live
-    container, a problem the agent hands to a person."""
-    tg = telegram()
+    """Tell the person what needs them, once per run: an approval request, or, for a live container, a problem the
+    agent hands to a person. `result["notified"]` says what happened."""
+    n = notifier()
     if result["status"] == "waiting for approval":
-        if tg is None:
-            result["telegram"] = "not set up; answer with: opsagent approve --thread ... --decision approve|reject --by NAME"
+        if n is None:
+            result["notified"] = "no channel set up; answer with: opsagent approve --thread ... --decision approve|reject --by NAME"
             return
         from .notify.requests import PostgresStore
 
         request = graph.get_state(cfg).interrupts[0].value
-        result["telegram"] = "sent" if tg.ask(request, PostgresStore(dsn())) else "already sent"
-    elif result["live"] and result["host"] and result["proposal"] not in (None, Action.NONE.value) and tg is not None:
+        result["notified"] = f"sent ({n.name})" if n.ask(request, PostgresStore(dsn())) else f"already sent ({n.name})"
+    elif result["live"] and result["host"] and result["proposal"] not in (None, Action.NONE.value) and n is not None:
         # A read-only host: a report, never a request. Sent once per run (only fresh runs reach here).
         advice = {"restart": "restart it", "rollback": "roll it back", "escalate": "a person should look"}[result["proposal"]]
-        tg.call("sendMessage", chat_id=tg.chat_id,
-                text=f"{result['host']}: {result['container']} ({(result['category'] or '').replace('_', ' ')})\n\n"
-                     f"{result['explanation']}\n\nSuggested: {advice}. {result['reason']}\n"
-                     f"Read-only: nothing was changed.")
-        result["telegram"] = "reported (read-only)"
-    elif result["live"] and result["proposal"] == Action.ESCALATE.value and tg is not None:
-        tg.call("sendMessage", chat_id=tg.chat_id,
-                text=f"{result['container']} needs a person: {result['reason']}\n\n{result['explanation']}")
-        result["telegram"] = "told a person"
+        n.report(f"{result['host']}: {result['container']} ({(result['category'] or '').replace('_', ' ')})\n\n"
+                 f"{result['explanation']}\n\nSuggested: {advice}. {result['reason']}\n"
+                 f"Read-only: nothing was changed.")
+        result["notified"] = f"reported, read-only ({n.name})"
+    elif result["live"] and result["proposal"] == Action.ESCALATE.value and n is not None:
+        n.report(f"{result['container']} needs a person: {result['reason']}\n\n{result['explanation']}")
+        result["notified"] = f"told a person ({n.name})"

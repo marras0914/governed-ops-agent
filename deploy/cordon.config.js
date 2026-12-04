@@ -9,19 +9,40 @@
 //  - an audit log of every call (JSON lines, /audit/cordon-audit.log)
 // Cordon can't check arguments yet, so docker-ops itself refuses protected containers.
 //
-// A second server, `leo`, is the production host, read-only: the same docker-ops in --read-only mode (it only has the
-// three read tools, named leo_*), reaching leo's Docker through an SSH tunnel to a proxy on leo that refuses every
-// change (docker-socket-proxy, POST=0). Three layers, each enough on its own: no write tools here, a tunnel key that
-// can only forward that one port, and a proxy that answers writes with 403.
+// A second server, named by OPSAGENT_REMOTE_HOST (e.g. leo), is a production host, read-only: the same docker-ops in
+// --read-only mode (it only has the three read tools, named <host>_*), reaching that host's Docker through an SSH
+// tunnel to a proxy there that refuses every change (docker-socket-proxy, POST=0). Three layers, each enough on its
+// own: no write tools here, a tunnel key that can only forward that one port, and a proxy that answers writes with 403.
+// Without OPSAGENT_REMOTE_HOST there is no second server.
 
 const env = {
   PATH: process.env.PATH,
   HOME: process.env.HOME || '/root',
   OPSAGENT_DB: process.env.OPSAGENT_DB || '',
+  OPSAGENT_POLICY: process.env.OPSAGENT_POLICY || '',   // the site's protected list (config/policy.json)
   DOCKER_HOST: process.env.DOCKER_HOST || 'unix:///var/run/docker.sock',
   LANGGRAPH_STRICT_MSGPACK: 'true',
 };
 const writes = ['restart_container', 'rollback_container'];
+
+// The same rule as src/opsagent/tools/gateway.py: the name becomes a tool prefix and part of every run's thread.
+const remote = (process.env.OPSAGENT_REMOTE_HOST || '').trim();
+if (remote && !/^[a-z][a-z0-9]{0,15}$/.test(remote)) {
+  throw new Error(`OPSAGENT_REMOTE_HOST=${JSON.stringify(remote)}: use 1 to 16 lowercase letters and digits, starting with a letter`);
+}
+const readTools = ['list_containers', 'get_container', 'get_logs'].map((t) => `${remote}_${t}`);
+const remoteServers = remote ? [{
+  name: remote,
+  transport: 'stdio',
+  command: 'python',
+  args: ['-m', 'opsagent.mcp_server.docker_ops', '--read-only', '--prefix', `${remote}_`],
+  // no database: a read-only server has no ledger
+  env: { ...env, OPSAGENT_DB: '', DOCKER_HOST: process.env.REMOTE_DOCKER_HOST || 'tcp://127.0.0.1:23750' },
+  policy: 'block',
+  knownTools: readTools,
+  onUnknownTool: 'block',
+  tools: Object.fromEntries(readTools.map((t) => [t, 'allow'])),
+}] : [];
 
 export default {
   agentId: 'governed-ops-agent',
@@ -43,17 +64,7 @@ export default {
         rollback_container: 'allow',
       },
     },
-    {
-      name: 'leo',
-      transport: 'stdio',
-      command: 'python',
-      args: ['-m', 'opsagent.mcp_server.docker_ops', '--read-only', '--prefix', 'leo_'],
-      env: { ...env, OPSAGENT_DB: '', DOCKER_HOST: process.env.LEO_DOCKER_HOST || 'tcp://127.0.0.1:23750' },
-      policy: 'block',
-      knownTools: ['leo_list_containers', 'leo_get_container', 'leo_get_logs'],
-      onUnknownTool: 'block',
-      tools: { leo_list_containers: 'allow', leo_get_container: 'allow', leo_get_logs: 'allow' },
-    },
+    ...remoteServers,
   ],
   callGraph: writes.flatMap((from) => writes.map((to) => ({
     from, to, action: 'block', reason: 'Read the container again before another write.',

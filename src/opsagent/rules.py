@@ -6,11 +6,13 @@ gateway and a person decide whether it happens.
 
 from __future__ import annotations
 
+import json
+import os
 import re
 from datetime import UTC, datetime, timedelta
 from fnmatch import fnmatch
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .state import Action, Category, ContainerFacts, Diagnosis, Incident, Proposal
 
@@ -31,17 +33,41 @@ KIND = {name: kind for name, kind, _ in SIGNATURES}
 STOPPED_BY_SIGNAL = {130: "SIGINT", 143: "SIGTERM"}
 
 
+ALWAYS_PROTECTED = "opsagent-*"  # the agent's own stack: it never restarts itself, whatever a site's policy says
+
+
 class Policy(BaseModel):
     """What the agent may propose. Protected containers are only ever handed to a person."""
 
-    # Databases, the DNS filter, and the agent's own stack (it never restarts itself).
+    model_config = ConfigDict(extra="forbid")  # a misspelled setting in a policy file is an error, not ignored
+
+    # Databases, the DNS filter, and the agent's own stack.
     protected: list[str] = Field(default_factory=lambda: ["*postgres*", "*mariadb*", "*mysql*", "*redis*", "*db*", "*adguard*",
-                                                          "opsagent-*"])
-    recent_hours: int = 24  # recreated this recently counts as "just changed"
-    crash_loop_restarts: int = 3
+                                                          ALWAYS_PROTECTED])
+    recent_hours: int = Field(24, ge=1)  # recreated this recently counts as "just changed"
+    crash_loop_restarts: int = Field(3, ge=1)
+
+    @field_validator("protected")
+    @classmethod
+    def _keep_own_stack(cls, v: list[str]) -> list[str]:
+        v = [p.strip().lower() for p in v if p.strip()]
+        return v if ALWAYS_PROTECTED in v else [*v, ALWAYS_PROTECTED]
 
 
-DEFAULT_POLICY = Policy()
+def load_policy(path: str | None = None) -> Policy:
+    """The site's policy: a JSON file (OPSAGENT_POLICY, e.g. config/policy.json) or the built-in default. A file that's
+    set but missing or invalid stops the process: running with the wrong protected list is worse than not running."""
+    path = path if path is not None else os.environ.get("OPSAGENT_POLICY", "")
+    if not path:
+        return Policy()
+    try:
+        with open(path, encoding="utf-8") as f:
+            return Policy.model_validate(json.load(f))
+    except (OSError, ValueError) as e:
+        raise SystemExit(f"OPSAGENT_POLICY={path}: {type(e).__name__}: {e}") from None
+
+
+DEFAULT_POLICY = load_policy()  # read once per process: the agent, the API, the watcher and each docker-ops server
 
 
 def match_signatures(lines: list[str]) -> list[str]:

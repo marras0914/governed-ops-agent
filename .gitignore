@@ -5,3 +5,5 @@ __pycache__/
 .env
 audit/
 keys/
+# A site's own policy names its containers: it stays on that box (config/policy.example.json is the template)
+config/policy.json

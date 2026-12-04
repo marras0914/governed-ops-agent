@@ -4,10 +4,12 @@
 #   gateway    Cordon in front of the docker-ops tool server; the only thing holding the Docker socket
 #   api        start, follow and answer runs over HTTP (127.0.0.1:8077, bearer token)
 #   watcher    polls the engine through the gateway every minute and triages containers in trouble
-#   bot        Telegram approvals (idles if Telegram isn't set up)
+#   bot        Telegram approvals (exits if the chat channel isn't Telegram)
 #
 # Settings and secrets come from .env (see .env.example). Ad-hoc commands use the `agent` service (profile cli), the
-# demo app and the live gateway tests use `demo` and `livetest` (profile demo).
+# demo app and the live gateway tests use `demo` and `livetest` (profile demo). On a new box, check the setup first:
+# `docker compose up -d postgres gateway && docker compose run --rm agent doctor`.
+# A read-only production host is the `remote` profile (remote-tunnel, watcher-remote); see docs/PORTING.md.
 services:
   postgres:
     image: postgres:17-alpine
@@ -44,6 +46,9 @@ services:
       CORDON_URL: http://127.0.0.1:7777/mcp   # the only way to the lab: through the gateway
       CORDON_GATEWAY_TOKEN: ${CORDON_GATEWAY_TOKEN:-}
       OPSAGENT_API_TOKEN: ${OPSAGENT_API_TOKEN:-}
+      OPSAGENT_NOTIFY: ${OPSAGENT_NOTIFY:-}
+      OPSAGENT_POLICY: ${OPSAGENT_POLICY:-}
+      OPSAGENT_REMOTE_HOST: ${OPSAGENT_REMOTE_HOST:-}
       OLLAMA_URL: ${OLLAMA_URL:-}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-}
       # Cloud fallback models, only when their keys are set (they never see raw logs; see docs/SECURITY.md)
@@ -78,9 +83,12 @@ services:
     environment:
       OPSAGENT_DB: postgresql://${POSTGRES_USER:-opsagent}:${POSTGRES_PASSWORD}@127.0.0.1:5432/${POSTGRES_DB:-opsagent}
       CORDON_GATEWAY_TOKEN: ${CORDON_GATEWAY_TOKEN:?set CORDON_GATEWAY_TOKEN in .env}
+      OPSAGENT_POLICY: ${OPSAGENT_POLICY:-}
+      OPSAGENT_REMOTE_HOST: ${OPSAGENT_REMOTE_HOST:-}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./audit:/audit
+      - ./config:/app/config:ro   # the site's policy file, at the same path as in the agent services
 
   # The HTTP API (src/opsagent/api.py): 127.0.0.1:8077, every route but /health needs OPSAGENT_API_TOKEN.
   api:
@@ -114,36 +122,42 @@ services:
       gateway:
         condition: service_started
 
-  # The production host, read-only (profile "leo"; turn it on with COMPOSE_PROFILES=leo in .env). A tunnel to the
-  # docker-socket-proxy on leo, which refuses every change, through a key that leo only lets forward that one port;
-  # the gateway's `leo` server has only read tools; its incidents are reported, never acted on. docs/SECURITY.md.
-  leo-tunnel:
+  # A production host, read-only (profile "remote": COMPOSE_PROFILES=remote in .env, with OPSAGENT_REMOTE_HOST naming
+  # it). A tunnel to the docker-socket-proxy on that host, which refuses every change, through a key the host only
+  # lets forward that one port; the gateway's server for it has only read tools; its incidents are reported, never
+  # acted on. docs/SECURITY.md. The key is keys/remote, the host's own key keys/remote_known_hosts.
+  remote-tunnel:
     build:
       context: .
       dockerfile: Dockerfile.tunnel
     image: opsagent-tunnel
-    container_name: opsagent-leo-tunnel
-    profiles: ["leo"]
+    container_name: opsagent-remote-tunnel
+    profiles: ["remote"]
     network_mode: host
     restart: unless-stopped
-    command: ["-N", "-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=3",
-              "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile=/keys/leo_known_hosts",
-              "-i", "/keys/leo", "-L", "127.0.0.1:23750:127.0.0.1:2375",
-              "${LEO_SSH_USER:?set LEO_SSH_USER in .env}@${LEO_SSH_HOST:?set LEO_SSH_HOST in .env}"]
+    environment:
+      REMOTE_SSH_USER: ${REMOTE_SSH_USER:-}
+      REMOTE_SSH_HOST: ${REMOTE_SSH_HOST:-}
+    # Checked here rather than with ${VAR:?}, which would stop `docker compose` on boxes that don't use this profile.
+    entrypoint: ["/bin/sh", "-c", "if [ -z \"$$REMOTE_SSH_USER\" ] || [ -z \"$$REMOTE_SSH_HOST\" ]; then
+                   echo 'remote-tunnel: set REMOTE_SSH_USER and REMOTE_SSH_HOST in .env'; exit 2; fi;
+                 exec ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3
+                   -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/keys/remote_known_hosts
+                   -i /keys/remote -L 127.0.0.1:23750:127.0.0.1:2375 \"$$REMOTE_SSH_USER@$$REMOTE_SSH_HOST\""]
     volumes:
       - ./keys:/keys:ro
-  watcher-leo:
+  watcher-remote:
     <<: *agent
-    profiles: ["leo"]
-    container_name: opsagent-watcher-leo
-    command: ["watch", "--host", "leo", "--every", "60"]
+    profiles: ["remote"]
+    container_name: opsagent-watcher-remote
+    command: ["watch", "--remote", "--every", "60"]
     restart: unless-stopped
     depends_on:
       postgres:
         condition: service_healthy
       gateway:
         condition: service_started
-      leo-tunnel:
+      remote-tunnel:
         condition: service_started
 
   # The approval bot: long-polls Telegram and resumes a paused run when an allowed person taps Approve or Reject.

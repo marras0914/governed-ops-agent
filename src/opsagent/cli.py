@@ -1,9 +1,10 @@
 """`opsagent`: triage a container, answer a paused run, resume one that was cut off, list a run's checkpoints, run the
-Telegram bot, watch the engine for trouble, or serve the API. The run logic lives in runs.py; this is the shell.
+Telegram bot, watch the engine for trouble, serve the API, or check a box's setup (doctor). The run logic lives in
+runs.py; this is the shell.
 
 With OPSAGENT_DB set, every step is checkpointed in Postgres under the incident's thread
-(`triage/<container>/<started>`). A proposed restart or rollback pauses the run for a person: Telegram buttons
-(TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID), the API, or `opsagent approve`; the first answer wins. An approved write on a
+(`triage/<container>/<started>`). A proposed restart or rollback pauses the run for a person: the chat channel
+(OPSAGENT_NOTIFY; Telegram buttons), the API, or `opsagent approve`; the first answer wins. An approved write on a
 live container goes through the gateway (CORDON_URL).
 
 Every invoke carries the same run metadata (tracing.run_config); replayed runs are traced to LangSmith, redacted,
@@ -91,7 +92,10 @@ def main(argv: list[str] | None = None) -> int:
     w = sub.add_parser("watch", help="poll the engine through the gateway and triage containers in trouble")
     w.add_argument("--every", type=int, default=60, help="seconds between checks")
     w.add_argument("--once", action="store_true", help="check once and exit")
-    w.add_argument("--host", default="", help="a read-only host behind the gateway (e.g. leo): report, never act")
+    on = w.add_mutually_exclusive_group()
+    on.add_argument("--host", default="", help="a read-only host behind the gateway (e.g. leo): report, never act")
+    on.add_argument("--remote", action="store_true", help="the read-only host named in OPSAGENT_REMOTE_HOST")
+    sub.add_parser("doctor", help="check this box's setup: database, policy, gateway, remote host, chat channel")
     s = sub.add_parser("api", help="serve the HTTP API (needs OPSAGENT_API_TOKEN)")
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=8077)
@@ -119,9 +123,14 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if a.cmd == "bot":
+        from .notify import channel
         from .notify.requests import PostgresStore
         from .notify.telegram import Telegram
 
+        if (ch := channel()) != "telegram":
+            print(f"Approvals channel is {ch!r} (OPSAGENT_NOTIFY): this bot is for Telegram, so it has nothing to do. "
+                  "Approvals go through the API or `opsagent approve`.")
+            return 0
         tg = Telegram.from_env()
         if tg is None:
             print("Telegram isn't set up (TELEGRAM_BOT_TOKEN); approvals go through the API or `opsagent approve`.")
@@ -135,9 +144,15 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if a.cmd == "watch":
+        from .tools.gateway import remote_host
         from .watch import watch
 
-        return watch(every=a.every, once=a.once, host=a.host)
+        return watch(every=a.every, once=a.once, host=remote_host() if a.remote else a.host)
+
+    if a.cmd == "doctor":
+        from .doctor import doctor
+
+        return doctor()
 
     if a.cmd == "api":
         from .api import serve

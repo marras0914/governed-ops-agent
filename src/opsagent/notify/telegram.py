@@ -24,6 +24,8 @@ class TelegramError(RuntimeError):
 
 
 class Telegram:
+    name = "telegram"
+
     def __init__(self, token: str, chat_id: int | None, allowed: set[int], http: Callable[[str, dict], dict] | None = None):
         self.token, self.chat_id, self.allowed = token, chat_id, allowed
         self.http = http or self._http
@@ -54,6 +56,10 @@ class Telegram:
     def call(self, method: str, **params) -> dict:
         return self.http(method, params)
 
+    def report(self, text: str) -> None:
+        """A plain message to the chat: no buttons, nothing to answer."""
+        self.call("sendMessage", chat_id=self.chat_id, text=text)
+
     def ask(self, request: dict, store: RequestStore) -> bool:
         """Send the approval message for a paused run, once. False if it was already sent."""
         key = key_for(request["thread"])
@@ -62,8 +68,13 @@ class Telegram:
         msg = self.call("sendMessage", chat_id=self.chat_id, text=request_text(request), parse_mode="HTML",
                         reply_markup={"inline_keyboard": [[{"text": "Approve", "callback_data": f"ok|{key}"},
                                                            {"text": "Reject", "callback_data": f"no|{key}"}]]})
-        store.add(key, request["thread"], self.chat_id, msg["message_id"])
+        store.add(key, request["thread"], self.chat_id, msg["message_id"], channel=self.name)
         return True
+
+    def _edit(self, row: dict, text: str) -> None:
+        # The store keeps ids as text (other channels' ids are strings); Telegram's are integers.
+        self.call("editMessageText", chat_id=int(row["chat_id"]), message_id=int(row["message_id"]), parse_mode="HTML",
+                  text=text)
 
     def handle(self, update: dict, store: RequestStore, resume: Callable[[str, Approval], str]) -> str | None:
         """One update from getUpdates. Returns what happened, for the log."""
@@ -91,12 +102,11 @@ class Telegram:
             outcome = resume(row["thread"], Approval(decision=decision, by=who, reason="" if decision == "approve" else "Rejected in Telegram."))
         except LookupError:  # answered first through the API or the command line
             self.call("answerCallbackQuery", callback_query_id=cq["id"], text="Already answered elsewhere.")
-            self.call("editMessageText", chat_id=row["chat_id"], message_id=row["message_id"], parse_mode="HTML",
-                      text=f"{cq.get('message', {}).get('text', '')}\n\n<b>Already answered elsewhere.</b>")
+            self._edit(row, f"{html.escape(cq.get('message', {}).get('text', ''))}\n\n<b>Already answered elsewhere.</b>")
             return f"already answered elsewhere: {row['thread']}"
         self.call("answerCallbackQuery", callback_query_id=cq["id"], text="Approved" if decision == "approve" else "Rejected")
-        self.call("editMessageText", chat_id=row["chat_id"], message_id=row["message_id"], parse_mode="HTML",
-                  text=f"{cq.get('message', {}).get('text', '')}\n\n<b>{'Approved' if decision == 'approve' else 'Rejected'} by {html.escape(who)}.</b>\n{html.escape(outcome)}")
+        self._edit(row, f"{html.escape(cq.get('message', {}).get('text', ''))}\n\n"
+                        f"<b>{'Approved' if decision == 'approve' else 'Rejected'} by {html.escape(who)}.</b>\n{html.escape(outcome)}")
         return f"{decision} {row['thread']}"
 
     def run(self, store: RequestStore, resume: Callable[[str, Approval], str], poll: int = 30, log=print):

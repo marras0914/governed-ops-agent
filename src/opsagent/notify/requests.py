@@ -1,7 +1,8 @@
-"""Which Telegram message belongs to which paused run.
+"""Which chat message belongs to which paused run.
 
-Telegram's button data is limited to 64 bytes, so a button carries a short key; this table maps the key back to the
-run's thread. One row per thread: asking again for the same paused run doesn't send a second message.
+A button carries a short key (Telegram's button data is limited to 64 bytes); this table maps the key back to the
+run's thread, and remembers where the message is so it can be updated with the answer. One row per thread: asking
+again for the same paused run doesn't send a second message. Ids are text, because not every channel's are numbers.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ def key_for(thread: str) -> str:
 
 class RequestStore(Protocol):
     def get(self, key: str) -> dict | None: ...
-    def add(self, key: str, thread: str, chat_id: int, message_id: int) -> None: ...
+    def add(self, key: str, thread: str, chat_id, message_id, channel: str = "telegram") -> None: ...
     def close(self, key: str, status: str) -> bool: ...  # True only for the first answer
 
 
@@ -29,8 +30,9 @@ class MemoryStore:
     def get(self, key):
         return self.rows.get(key)
 
-    def add(self, key, thread, chat_id, message_id):
-        self.rows.setdefault(key, {"thread": thread, "chat_id": chat_id, "message_id": message_id, "status": "waiting"})
+    def add(self, key, thread, chat_id, message_id, channel="telegram"):
+        self.rows.setdefault(key, {"thread": thread, "chat_id": str(chat_id), "message_id": str(message_id),
+                                   "channel": channel, "status": "waiting"})
 
     def close(self, key, status):
         row = self.rows.get(key)
@@ -48,16 +50,27 @@ class PostgresStore:
 
         self.conn = psycopg.connect(dsn, autocommit=True)
         self.conn.execute("""CREATE TABLE IF NOT EXISTS opsagent_approval_requests (
-            key text PRIMARY KEY, thread text NOT NULL UNIQUE, chat_id bigint NOT NULL, message_id bigint NOT NULL,
+            key text PRIMARY KEY, thread text NOT NULL UNIQUE, chat_id text NOT NULL, message_id text NOT NULL,
+            channel text NOT NULL DEFAULT 'telegram',
             status text NOT NULL DEFAULT 'waiting', created_at timestamptz NOT NULL DEFAULT now(), answered_at timestamptz)""")
+        # Tables made before other channels existed: bigint ids, no channel. Both steps do nothing the second time.
+        self.conn.execute("ALTER TABLE opsagent_approval_requests ADD COLUMN IF NOT EXISTS channel text NOT NULL DEFAULT 'telegram'")
+        types = dict(self.conn.execute("SELECT column_name, data_type FROM information_schema.columns "
+                                       "WHERE table_schema = current_schema() AND table_name = 'opsagent_approval_requests' "
+                                       "AND column_name IN ('chat_id', 'message_id')").fetchall())
+        for col in ("chat_id", "message_id"):
+            if types.get(col) != "text":
+                self.conn.execute(f"ALTER TABLE opsagent_approval_requests ALTER COLUMN {col} TYPE text USING {col}::text")
 
     def get(self, key):
-        r = self.conn.execute("SELECT thread, chat_id, message_id, status FROM opsagent_approval_requests WHERE key = %s", (key,)).fetchone()
-        return dict(zip(("thread", "chat_id", "message_id", "status"), r)) if r else None
+        r = self.conn.execute("SELECT thread, chat_id, message_id, channel, status FROM opsagent_approval_requests "
+                              "WHERE key = %s", (key,)).fetchone()
+        return dict(zip(("thread", "chat_id", "message_id", "channel", "status"), r)) if r else None
 
-    def add(self, key, thread, chat_id, message_id):
-        self.conn.execute("INSERT INTO opsagent_approval_requests (key, thread, chat_id, message_id) VALUES (%s, %s, %s, %s) "
-                          "ON CONFLICT (key) DO NOTHING", (key, thread, chat_id, message_id))
+    def add(self, key, thread, chat_id, message_id, channel="telegram"):
+        self.conn.execute("INSERT INTO opsagent_approval_requests (key, thread, chat_id, message_id, channel) "
+                          "VALUES (%s, %s, %s, %s, %s) ON CONFLICT (key) DO NOTHING",
+                          (key, thread, str(chat_id), str(message_id), channel))
 
     def close(self, key, status):
         # Only the first answer counts: a double tap, or two people answering, can't resume the run twice.

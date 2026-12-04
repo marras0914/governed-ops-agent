@@ -1,0 +1,5 @@
+{
+  "protected": ["*postgres*", "*mariadb*", "*mysql*", "*redis*", "*db*", "*adguard*", "opsagent-*"],
+  "recent_hours": 24,
+  "crash_loop_restarts": 3
+}

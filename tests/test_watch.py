@@ -49,53 +49,55 @@ def test_a_read_only_hosts_incidents_have_their_own_threads():
     assert not Incident(container="family-hub").read_only
 
 
-class LeoGateway:
-    """leo's read-only tools: a crash-looping app after a deploy (the rules would propose a rollback)."""
+class RemoteGateway:
+    """A read-only host's tools (leo's, or any other name): a crash-looping app after a deploy (the rules would
+    propose a rollback)."""
 
-    def __init__(self, name):
-        self.name, self.calls = name, []
+    def __init__(self, name, host="leo"):
+        self.name, self.host, self.calls = name, host, []
 
     def call(self, tool, args, timeout=None):
         self.calls.append(tool)
-        assert tool.startswith("leo_"), f"a leo watcher must only use leo's tools, not {tool}"
-        if tool == "leo_list_containers":
+        assert tool.startswith(f"{self.host}_"), f"a {self.host} watcher must only use {self.host}'s tools, not {tool}"
+        if tool == f"{self.host}_list_containers":
             return [{"name": self.name, "status": "restarting", "health": "none", "exit_code": 1}]
-        if tool == "leo_get_container":
+        if tool == f"{self.host}_get_container":
             return {"status": "restarting", "exit_code": 1, "restart_count": 6, "image": "family-hub:latest",
                     "previous_image": "family-hub:previous", "created_at": "2026-12-03T17:47:00+00:00",
                     "observed_at": "2026-12-03T17:50:00+00:00"}
         return ["Error: Cannot find module '/app/money-server.js'"]
 
 
-def fake_telegram(monkeypatch):
-    from opsagent.notify import telegram as tgmod
-
+def fake_notifier(monkeypatch):
     sent = []
 
-    class FakeTelegram:
-        chat_id, ready, allowed = 1, True, {1}
+    class FakeNotifier:
+        name = "fake"
 
-        def call(self, method, **params):
-            sent.append((method, params))
-            return {"message_id": 1}
+        def report(self, text):
+            sent.append(text)
 
         def ask(self, request, store):
             raise AssertionError("a read-only host must never ask for approval")
 
-    monkeypatch.setattr(tgmod.Telegram, "from_env", classmethod(lambda cls: FakeTelegram()))
+    monkeypatch.setattr(runs, "notifier", lambda: FakeNotifier())
     return sent
 
 
-def test_a_read_only_incident_is_reported_with_advice_never_paused_or_acted_on(monkeypatch):
-    sent = fake_telegram(monkeypatch)
-    monkeypatch.setattr(runs, "writer", lambda: (_ for _ in ()).throw(AssertionError("no writer for leo")))
-    gw = LeoGateway("family-hub")
-    out = check(gw, explain_factory=lambda: plain, now=NOW, log=lambda m: None, host="leo")
+@pytest.mark.parametrize("host", ["leo", "prod3"])
+def test_a_read_only_incident_is_reported_with_advice_never_paused_or_acted_on(monkeypatch, host):
+    sent = fake_notifier(monkeypatch)
+    monkeypatch.setattr(runs, "dsn", lambda: None)
+    monkeypatch.setattr(runs, "writer", lambda: (_ for _ in ()).throw(AssertionError(f"no writer for {host}")))
+    gw = RemoteGateway("family-hub", host)
+    out = check(gw, explain_factory=lambda: plain, now=NOW, log=lambda m: None, host=host)
     s = out[0]
-    assert s["host"] == "leo" and s["proposal"] == "rollback" and s["status"] == "done"
+    assert s["host"] == host and s["proposal"] == "rollback" and s["status"] == "done"
+    assert s["thread"].startswith(f"triage/{host}/family-hub/")
     assert s["path"] == ["gather", "classify", "explain", "decide"], "no approve, no act"
-    texts = [p["text"] for m, p in sent if m == "sendMessage"]
-    assert len(texts) == 1 and "Suggested: roll it back" in texts[0] and "Read-only: nothing was changed" in texts[0]
+    assert s["notified"] == "reported, read-only (fake)"
+    assert len(sent) == 1 and sent[0].startswith(f"{host}: family-hub")
+    assert "Suggested: roll it back" in sent[0] and "Read-only: nothing was changed" in sent[0]
 
 
 def test_a_read_only_incident_is_reported_once_however_often_the_watcher_looks(monkeypatch):
@@ -103,11 +105,11 @@ def test_a_read_only_incident_is_reported_once_however_often_the_watcher_looks(m
         pytest.skip("needs Postgres (OPSAGENT_DB): one run per incident relies on checkpoints")
     import uuid
 
-    sent = fake_telegram(monkeypatch)
-    gw = LeoGateway("app-" + uuid.uuid4().hex[:6])
+    sent = fake_notifier(monkeypatch)
+    gw = RemoteGateway("app-" + uuid.uuid4().hex[:6])
     for _ in range(3):
         check(gw, explain_factory=lambda: plain, now=NOW, log=lambda m: None, host="leo")
-    assert len([1 for m, p in sent if m == "sendMessage"]) == 1
+    assert len(sent) == 1
 
 
 def test_a_read_only_run_can_never_be_answered(monkeypatch):
@@ -117,8 +119,8 @@ def test_a_read_only_run_can_never_be_answered(monkeypatch):
 
     from opsagent.state import Approval
 
-    fake_telegram(monkeypatch)
-    gw = LeoGateway("app-" + uuid.uuid4().hex[:6])
+    fake_notifier(monkeypatch)
+    gw = RemoteGateway("app-" + uuid.uuid4().hex[:6])
     thread = check(gw, explain_factory=lambda: plain, now=NOW, log=lambda m: None, host="leo")[0]["thread"]
     with pytest.raises(LookupError):
         runs.begin_answer(thread, Approval(decision="approve", by="someone"))
@@ -172,18 +174,7 @@ def test_an_escalation_is_announced_once_however_often_the_watcher_looks(monkeyp
         pytest.skip("needs Postgres (OPSAGENT_DB): one run per incident relies on checkpoints")
     import uuid
 
-    from opsagent.notify import telegram as tgmod
-
-    sent = []
-
-    class FakeTelegram:
-        chat_id, ready, allowed = 1, True, {1}
-
-        def call(self, method, **params):
-            sent.append(params.get("text", ""))
-            return {"message_id": 1}
-
-    monkeypatch.setattr(tgmod.Telegram, "from_env", classmethod(lambda cls: FakeTelegram()))
+    sent = fake_notifier(monkeypatch)
     gw = FakeGateway()
     name = "oom-" + uuid.uuid4().hex[:6]
     gw.call = lambda tool, args, timeout=None, _orig=FakeGateway.call: (

@@ -103,7 +103,7 @@ def test_milestone_pause_in_one_process_approve_from_another():
     first = cli("triage", "--fixture", str(FIX / "deploy_missing_module.json"), "--no-model", "--started", started)
     assert first.returncode == 0, first.stderr
     waiting = json.loads(first.stdout)
-    assert waiting["status"] == "waiting for approval" and "opsagent approve" in waiting["telegram"]
+    assert waiting["status"] == "waiting for approval" and "opsagent approve" in waiting["notified"]
 
     done = cli("approve", "--thread", thread, "--decision", "approve", "--by", "marco")
     assert done.returncode == 0, done.stderr
