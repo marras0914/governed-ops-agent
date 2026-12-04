@@ -22,11 +22,18 @@ class Incident(BaseModel):
     reported: str = ""
     started: str = ""  # ISO time the trigger first saw the problem
     live: bool = False  # a real container (True) or a replayed fixture; only live incidents are ever written to
+    host: str = ""  # "" for the engine behind the gateway's write tools; a name (e.g. "leo") for a read-only host
+
+    @property
+    def read_only(self) -> bool:
+        """Incidents on a named host are diagnosed and reported, never acted on."""
+        return bool(self.host)
 
     @property
     def thread_id(self) -> str:
         """One checkpointed run per incident: the same container and start time always resume the same thread."""
-        return f"triage/{self.container}/{self.started or 'manual'}"
+        where = f"{self.host}/" if self.host else ""
+        return f"triage/{where}{self.container}/{self.started or 'manual'}"
 
 
 class ContainerFacts(BaseModel):

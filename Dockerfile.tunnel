@@ -1,0 +1,4 @@
+# An SSH client only: holds the tunnel to the read-only Docker proxy on the production host (docker-compose.yml, leo-tunnel).
+FROM alpine:3.22
+RUN apk add --no-cache openssh-client
+ENTRYPOINT ["ssh"]

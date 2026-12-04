@@ -33,19 +33,23 @@ def source(a):
         incident = Incident.model_validate(data["incident"])
         reader = FixtureReader(data)
     else:
-        gw = runs.gateway()
+        gw, host = runs.gateway(), getattr(a, "host", "") or ""
         if gw is not None:
             from .tools.gateway import GatewayReader
 
-            reader = GatewayReader(gw)
+            reader = GatewayReader(gw, host)
+        elif host:
+            raise SystemExit(f"--host {host} needs the gateway (CORDON_URL): read-only hosts are only reached through it")
         else:
             reader = DockerReader()
         if not getattr(a, "started", None):
             from .watch import live_incident
 
             # keyed like the watcher's, so one breakage is one run whoever starts it
-            return reader, live_incident(reader, a.container, reported="manual run")
-        incident = Incident(container=a.container, reported="manual run", live=True)
+            incident = live_incident(reader, a.container, reported="manual run")
+            incident.host = host
+            return reader, incident
+        incident = Incident(container=a.container, reported="manual run", live=True, host=host)
     if getattr(a, "started", None):
         incident.started = a.started
     elif not incident.started:
@@ -67,6 +71,7 @@ def main(argv: list[str] | None = None) -> int:
         src.add_argument("--fixture", help="replay a recorded incident (tests/fixtures/*.json)")
         src.add_argument("--container", help="a live container (through the gateway when CORDON_URL is set)")
         p.add_argument("--no-model", action="store_true", help="plain explanation instead of the model")
+        p.add_argument("--host", default="", help="a read-only host behind the gateway (e.g. leo): diagnose, never act")
 
     t = sub.add_parser("triage", help="diagnose one container; a restart or rollback waits for a person")
     where(t)
@@ -86,6 +91,7 @@ def main(argv: list[str] | None = None) -> int:
     w = sub.add_parser("watch", help="poll the engine through the gateway and triage containers in trouble")
     w.add_argument("--every", type=int, default=60, help="seconds between checks")
     w.add_argument("--once", action="store_true", help="check once and exit")
+    w.add_argument("--host", default="", help="a read-only host behind the gateway (e.g. leo): report, never act")
     s = sub.add_parser("api", help="serve the HTTP API (needs OPSAGENT_API_TOKEN)")
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=8077)
@@ -131,7 +137,7 @@ def main(argv: list[str] | None = None) -> int:
     if a.cmd == "watch":
         from .watch import watch
 
-        return watch(every=a.every, once=a.once)
+        return watch(every=a.every, once=a.once, host=a.host)
 
     if a.cmd == "api":
         from .api import serve

@@ -71,7 +71,7 @@ def ops(*containers):
 def test_reads():
     o, _ = ops(FakeContainer("demo-app", labels={"opsagent.previous-image": "demo-app:previous"}))
     assert o.list_containers() == [{"name": "demo-app", "status": "restarting", "image": "demo-app:broken",
-                                    "health": "none", "exit_code": 1}]
+                                    "health": "none", "exit_code": 1, "swarm_service": "", "finished_at": ""}]
     g = o.get_container("demo-app")
     assert g["previous_image"] == "demo-app:previous" and g["restart_count"] == 5 and "logs" not in g
     assert o.get_logs("demo-app", lines=999) == ["Error: Cannot find module '/app/server.js'"]
@@ -153,3 +153,50 @@ def test_over_mcp_tools_are_listed_and_refusals_come_back_as_errors():
     body = ok.structuredContent or json.loads(ok.content[0].text)  # plain dicts come back as JSON text
     assert not ok.isError and body["already_done"] is False
     assert no.isError and "protected" in no.content[0].text
+
+
+def test_a_read_only_server_has_only_the_prefixed_read_tools_and_cannot_write():
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    c = FakeContainer("family-hub", labels={"opsagent.previous-image": "family-hub:previous"})
+    o, eng = ops(c)
+    server = build_server(o, read_only=True, prefix="leo_")
+
+    async def go():
+        async with create_connected_server_and_client_session(server._mcp_server) as s:
+            names = sorted(t.name for t in (await s.list_tools()).tools)
+            listed = await s.call_tool("leo_list_containers", {})
+            tries = [await s.call_tool(t, {"name": "family-hub", "idempotency_key": "x"})
+                     for t in ("restart_container", "leo_restart_container", "rollback_container")]
+            return names, listed, tries
+
+    names, listed, tries = asyncio.run(go())
+    assert names == ["leo_get_container", "leo_get_logs", "leo_list_containers"]
+    assert not listed.isError
+    assert all(t.isError for t in tries), "no write tool exists to call"
+    assert c.calls == [] and eng.ran == [], "nothing on the engine changed"
+
+
+def test_swarm_service_and_finish_time_are_listed():
+    c = FakeContainer("et_mealie.1.abc", status="exited", labels={"com.docker.swarm.service.name": "et_mealie"})
+    c.attrs["State"]["FinishedAt"] = "2026-11-30T10:00:00.123456789Z"
+    never = FakeContainer("kb-web", status="running")
+    never.attrs["State"]["FinishedAt"] = "0001-01-01T00:00:00Z"
+    o, _ = ops(c, never)
+    rows = {r["name"]: r for r in o.list_containers()}
+    assert rows["et_mealie.1.abc"]["swarm_service"] == "et_mealie"
+    assert rows["et_mealie.1.abc"]["finished_at"].startswith("2026-11-30T10:00:00")
+    assert rows["kb-web"]["finished_at"] == "", "Docker's zero time means it never stopped"
+
+
+def test_the_engine_is_only_contacted_when_a_tool_is_called(monkeypatch):
+    import docker
+
+    def unreachable():
+        raise docker.errors.DockerException("tunnel down")
+
+    monkeypatch.setattr(docker, "from_env", unreachable)
+    server = build_server(read_only=True, prefix="leo_")  # starts fine with the engine unreachable
+    assert server is not None
+    with pytest.raises(docker.errors.DockerException):
+        DockerOps().list_containers()

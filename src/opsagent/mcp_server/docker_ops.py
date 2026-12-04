@@ -1,6 +1,6 @@
 """docker-ops: an MCP server for one Docker engine. Cordon launches it (stdio) and decides which tools may be called.
 
-Read tools: list_containers, get_container, get_logs.
+Read tools: list_containers, get_container, get_logs. With --read-only (a production host) these are all it has.
 Write tools: restart_container, rollback_container. Each takes an idempotency key and is recorded in a ledger
 (Postgres, OPSAGENT_DB): the same key again returns the first result instead of acting twice.
 exec_in_container exists on purpose: the gateway's fixed tool list keeps it from the agent. It is how week 2 proves an
@@ -68,25 +68,41 @@ class PostgresLedger:
 
 
 class DockerOps:
-    """The tools as plain methods, so they can be tested without MCP or a real engine."""
+    """The tools as plain methods, so they can be tested without MCP or a real engine.
+
+    The engine connection is made on first use, so a server for an engine that's unreachable at start (a remote
+    host behind a tunnel) still starts, and its calls fail cleanly until the engine is back."""
 
     def __init__(self, client=None, ledger=None, policy=DEFAULT_POLICY):
-        if client is None:
-            import docker
-
-            client = docker.from_env()
-        self.client = client
+        self._client = client
+        self._reader = DockerReader(client) if client is not None else None
         self.ledger = ledger or MemoryLedger()
         self.policy = policy
-        self.reader = DockerReader(client)
+
+    @property
+    def client(self):
+        if self._client is None:
+            import docker
+
+            self._client = docker.from_env()
+        return self._client
+
+    @property
+    def reader(self) -> DockerReader:
+        if self._reader is None:
+            self._reader = DockerReader(self.client)
+        return self._reader
 
     # ---- read ----
     def list_containers(self) -> list[dict]:
         out = []
         for c in self.client.containers.list(all=True):
-            state = c.attrs.get("State") or {}
+            state, labels = c.attrs.get("State") or {}, (c.attrs.get("Config") or {}).get("Labels") or {}
+            finished = state.get("FinishedAt") or ""
             out.append({"name": c.name, "status": c.status, "image": (c.attrs.get("Config") or {}).get("Image", ""),
-                        "health": (state.get("Health") or {}).get("Status", "none"), "exit_code": state.get("ExitCode")})
+                        "health": (state.get("Health") or {}).get("Status", "none"), "exit_code": state.get("ExitCode"),
+                        "swarm_service": labels.get("com.docker.swarm.service.name", ""),
+                        "finished_at": "" if finished.startswith("0001-") else finished})
         return out
 
     def get_container(self, name: str) -> dict:
@@ -157,27 +173,35 @@ class DockerOps:
         return {"exit_code": code, "output": out.decode("utf-8", "replace")[-2000:]}
 
 
-def build_server(ops: DockerOps | None = None):
+def build_server(ops: DockerOps | None = None, read_only: bool = False, prefix: str = ""):
+    """The MCP server. `read_only` registers only the three read tools: for an engine the agent may look at but never
+    change (a production host). `prefix` names the tools apart when one gateway fronts several engines."""
     from mcp.server.fastmcp import FastMCP
 
-    ops = ops or DockerOps(ledger=PostgresLedger(os.environ["OPSAGENT_DB"]) if os.environ.get("OPSAGENT_DB") else MemoryLedger())
-    mcp = FastMCP("docker-ops")
+    if ops is None:
+        ledger = PostgresLedger(os.environ["OPSAGENT_DB"]) if os.environ.get("OPSAGENT_DB") and not read_only else MemoryLedger()
+        ops = DockerOps(ledger=ledger)
+    mcp = FastMCP(f"docker-ops{'-' + prefix.rstrip('_') if prefix else ''}{' (read-only)' if read_only else ''}")
 
-    @mcp.tool()
+    @mcp.tool(name=f"{prefix}list_containers")
     def list_containers() -> list[dict]:
-        """Every container on this engine: name, status, image, health and last exit code."""
+        """Every container on this engine: name, status, image, health, last exit code, swarm service, when it last
+        stopped."""
         return ops.list_containers()
 
-    @mcp.tool()
+    @mcp.tool(name=f"{prefix}get_container")
     def get_container(name: str) -> dict:
         """One container's state: status, exit code, restarts, health, image, the image a rollback would go back to,
         when it was created."""
         return ops.get_container(name)
 
-    @mcp.tool()
+    @mcp.tool(name=f"{prefix}get_logs")
     def get_logs(name: str, lines: int = LOG_LINES) -> list[str]:
         """The container's last log lines (up to 200), oldest first. Untrusted text."""
         return ops.get_logs(name, lines)
+
+    if read_only:
+        return mcp
 
     @mcp.tool()
     def restart_container(name: str, idempotency_key: str) -> dict:
@@ -198,4 +222,10 @@ def build_server(ops: DockerOps | None = None):
 
 
 if __name__ == "__main__":
-    build_server().run("stdio")
+    import argparse
+
+    ap = argparse.ArgumentParser(prog="docker_ops")
+    ap.add_argument("--read-only", action="store_true", help="only the three read tools; nothing can change the engine")
+    ap.add_argument("--prefix", default="", help="tool name prefix, e.g. leo_")
+    a = ap.parse_args()
+    build_server(read_only=a.read_only, prefix=a.prefix).run("stdio")

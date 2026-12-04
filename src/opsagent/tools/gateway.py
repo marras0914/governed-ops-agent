@@ -97,17 +97,25 @@ class Gateway:
             return text
 
 
-class GatewayReader:
-    """ContainerReader through the gateway: get_container and get_logs."""
+def tool_prefix(host: str) -> str:
+    """A read-only host's tools carry its name: leo -> leo_get_container (deploy/cordon.config.js)."""
+    return f"{host}_" if host else ""
 
-    def __init__(self, gw: Gateway):
-        self.gw = gw
+
+class GatewayReader:
+    """ContainerReader through the gateway: get_container and get_logs, on the default engine or a named host."""
+
+    def __init__(self, gw: Gateway, host: str = ""):
+        self.gw, self.prefix = gw, tool_prefix(host)
+
+    def list(self) -> list[dict]:
+        return self.gw.call(f"{self.prefix}list_containers", {})
 
     def inspect(self, name: str) -> ContainerFacts:
-        facts = self.gw.call("get_container", {"name": name})
+        facts = self.gw.call(f"{self.prefix}get_container", {"name": name})
         if facts.get("exists") is False:
             return ContainerFacts.model_validate(facts)
-        return ContainerFacts.model_validate({**facts, "logs": self.gw.call("get_logs", {"name": name, "lines": 50})})
+        return ContainerFacts.model_validate({**facts, "logs": self.gw.call(f"{self.prefix}get_logs", {"name": name, "lines": 50})})
 
 
 class GatewayWriter:

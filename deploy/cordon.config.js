@@ -8,6 +8,11 @@
 //  - rate limits: at most 2 restarts and 2 rollbacks a minute
 //  - an audit log of every call (JSON lines, /audit/cordon-audit.log)
 // Cordon can't check arguments yet, so docker-ops itself refuses protected containers.
+//
+// A second server, `leo`, is the production host, read-only: the same docker-ops in --read-only mode (it only has the
+// three read tools, named leo_*), reaching leo's Docker through an SSH tunnel to a proxy on leo that refuses every
+// change (docker-socket-proxy, POST=0). Three layers, each enough on its own: no write tools here, a tunnel key that
+// can only forward that one port, and a proxy that answers writes with 403.
 
 const env = {
   PATH: process.env.PATH,
@@ -37,6 +42,17 @@ export default {
         restart_container: 'allow',   // the person already approved it in the agent; Cordon checks the rest
         rollback_container: 'allow',
       },
+    },
+    {
+      name: 'leo',
+      transport: 'stdio',
+      command: 'python',
+      args: ['-m', 'opsagent.mcp_server.docker_ops', '--read-only', '--prefix', 'leo_'],
+      env: { ...env, OPSAGENT_DB: '', DOCKER_HOST: process.env.LEO_DOCKER_HOST || 'tcp://127.0.0.1:23750' },
+      policy: 'block',
+      knownTools: ['leo_list_containers', 'leo_get_container', 'leo_get_logs'],
+      onUnknownTool: 'block',
+      tools: { leo_list_containers: 'allow', leo_get_container: 'allow', leo_get_logs: 'allow' },
     },
   ],
   callGraph: writes.flatMap((from) => writes.map((to) => ({

@@ -25,6 +25,105 @@ def test_what_counts_as_trouble(c, trouble):
     assert in_trouble(c) is trouble
 
 
+def test_a_replaced_swarm_task_is_not_trouble():
+    from opsagent.watch import replaced_services
+
+    rows = [{"name": "et_mealie.1.old", "status": "exited", "exit_code": 255, "swarm_service": "et_mealie",
+             "finished_at": "2026-12-03T17:59:00Z"},
+            {"name": "et_mealie.1.new", "status": "running", "swarm_service": "et_mealie"}]
+    assert not in_trouble(rows[0], NOW, replaced_services(rows))
+    assert in_trouble(rows[0], NOW, set()), "without a running replacement it is trouble"
+
+
+def test_an_exit_older_than_an_hour_is_old_news():
+    old = {"status": "exited", "exit_code": 1, "finished_at": "2026-12-03T16:30:00.123456789Z"}
+    fresh = {"status": "exited", "exit_code": 1, "finished_at": "2026-12-03T17:30:00Z"}
+    assert not in_trouble(old, NOW) and in_trouble(fresh, NOW)
+
+
+def test_a_read_only_hosts_incidents_have_their_own_threads():
+    from opsagent.state import Incident
+
+    leo = incident_for({"name": "family-hub", "status": "restarting"}, "2026-12-03T17:47:00+00:00", NOW, host="leo")
+    assert leo.thread_id == "triage/leo/family-hub/2026-12-03T17:47Z" and leo.read_only
+    assert not Incident(container="family-hub").read_only
+
+
+class LeoGateway:
+    """leo's read-only tools: a crash-looping app after a deploy (the rules would propose a rollback)."""
+
+    def __init__(self, name):
+        self.name, self.calls = name, []
+
+    def call(self, tool, args, timeout=None):
+        self.calls.append(tool)
+        assert tool.startswith("leo_"), f"a leo watcher must only use leo's tools, not {tool}"
+        if tool == "leo_list_containers":
+            return [{"name": self.name, "status": "restarting", "health": "none", "exit_code": 1}]
+        if tool == "leo_get_container":
+            return {"status": "restarting", "exit_code": 1, "restart_count": 6, "image": "family-hub:latest",
+                    "previous_image": "family-hub:previous", "created_at": "2026-12-03T17:47:00+00:00",
+                    "observed_at": "2026-12-03T17:50:00+00:00"}
+        return ["Error: Cannot find module '/app/money-server.js'"]
+
+
+def fake_telegram(monkeypatch):
+    from opsagent.notify import telegram as tgmod
+
+    sent = []
+
+    class FakeTelegram:
+        chat_id, ready, allowed = 1, True, {1}
+
+        def call(self, method, **params):
+            sent.append((method, params))
+            return {"message_id": 1}
+
+        def ask(self, request, store):
+            raise AssertionError("a read-only host must never ask for approval")
+
+    monkeypatch.setattr(tgmod.Telegram, "from_env", classmethod(lambda cls: FakeTelegram()))
+    return sent
+
+
+def test_a_read_only_incident_is_reported_with_advice_never_paused_or_acted_on(monkeypatch):
+    sent = fake_telegram(monkeypatch)
+    monkeypatch.setattr(runs, "writer", lambda: (_ for _ in ()).throw(AssertionError("no writer for leo")))
+    gw = LeoGateway("family-hub")
+    out = check(gw, explain_factory=lambda: plain, now=NOW, log=lambda m: None, host="leo")
+    s = out[0]
+    assert s["host"] == "leo" and s["proposal"] == "rollback" and s["status"] == "done"
+    assert s["path"] == ["gather", "classify", "explain", "decide"], "no approve, no act"
+    texts = [p["text"] for m, p in sent if m == "sendMessage"]
+    assert len(texts) == 1 and "Suggested: roll it back" in texts[0] and "Read-only: nothing was changed" in texts[0]
+
+
+def test_a_read_only_incident_is_reported_once_however_often_the_watcher_looks(monkeypatch):
+    if not __import__("os").environ.get("OPSAGENT_DB"):
+        pytest.skip("needs Postgres (OPSAGENT_DB): one run per incident relies on checkpoints")
+    import uuid
+
+    sent = fake_telegram(monkeypatch)
+    gw = LeoGateway("app-" + uuid.uuid4().hex[:6])
+    for _ in range(3):
+        check(gw, explain_factory=lambda: plain, now=NOW, log=lambda m: None, host="leo")
+    assert len([1 for m, p in sent if m == "sendMessage"]) == 1
+
+
+def test_a_read_only_run_can_never_be_answered(monkeypatch):
+    if not __import__("os").environ.get("OPSAGENT_DB"):
+        pytest.skip("needs Postgres (OPSAGENT_DB)")
+    import uuid
+
+    from opsagent.state import Approval
+
+    fake_telegram(monkeypatch)
+    gw = LeoGateway("app-" + uuid.uuid4().hex[:6])
+    thread = check(gw, explain_factory=lambda: plain, now=NOW, log=lambda m: None, host="leo")[0]["thread"]
+    with pytest.raises(LookupError):
+        runs.begin_answer(thread, Approval(decision="approve", by="someone"))
+
+
 def test_a_bad_deploy_is_one_incident_however_long_it_loops():
     c = {"name": "demo-app", "status": "restarting", "health": "none"}
     a = incident_for(c, "2026-12-03T17:47:12+00:00", NOW)

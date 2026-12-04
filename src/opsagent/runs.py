@@ -64,6 +64,7 @@ def summary(out: TriageState, thread: str, waiting: bool) -> dict:
     return {
         "thread": thread,
         "container": out.incident.container,
+        "host": out.incident.host,
         "live": out.incident.live,
         "category": out.diagnosis.category.value if out.diagnosis else None,
         "evidence": out.diagnosis.evidence if out.diagnosis else [],
@@ -113,10 +114,16 @@ def triage(reader, incident: Incident, explainer, *, model: str = "none", thread
     """Diagnose one container (or carry on a run that was cut off). Yields events; the last one is Done."""
     thread = thread or incident.thread_id
     with (postgres_saver(dsn()) if dsn() else nullcontext(None)) as cp:
-        graph = build_graph(reader, explainer, checkpointer=cp, crash_at=crash_at, writer=writer(), on_recover=tell)
+        # A read-only host's incident gets no writer and is never paused for approval: it ends with the proposal as advice.
+        graph = build_graph(reader, explainer, checkpointer=cp, crash_at=crash_at, on_recover=tell,
+                            writer=None if incident.read_only else writer(),
+                            ask_approval=False if incident.read_only else None)
         cfg = tracing.run_config(thread, live=incident.live, model=model, kind="resume" if resume_only else "triage")
         if cp is None:
-            yield from _stream(graph, TriageState(incident=incident), cfg, thread, checkpointed=False)
+            for e in _stream(graph, TriageState(incident=incident), cfg, thread, checkpointed=False):
+                if isinstance(e, Done):
+                    notify(e.summary, graph, cfg)  # without checkpoints nothing waits, so this only reports
+                yield e
             return
         snap = graph.get_state(cfg)
         if resume_only and not snap.values:
@@ -161,9 +168,12 @@ def begin_answer(thread: str, approval: Approval) -> Iterator[Event]:
         snap = graph.get_state(config(thread))
         if snap.next != ("approve",):
             raise LookupError(f"{thread} isn't waiting for an approval")
+        incident = TriageState.model_validate(snap.values).incident
+        if incident.read_only:  # never paused in the first place; refuse rather than trust that
+            raise LookupError(f"{thread} is on read-only host {incident.host}; nothing there can be approved")
         if not claim(thread, approval):
             raise AlreadyAnswered(f"{thread} was already answered")
-        live = TriageState.model_validate(snap.values).incident.live
+        live = incident.live
         cfg = tracing.run_config(thread, live=live, model="none", kind="approve")
     except BaseException:
         stack.close()
@@ -196,6 +206,14 @@ def notify(result: dict, graph, cfg) -> None:
 
         request = graph.get_state(cfg).interrupts[0].value
         result["telegram"] = "sent" if tg.ask(request, PostgresStore(dsn())) else "already sent"
+    elif result["live"] and result["host"] and result["proposal"] not in (None, Action.NONE.value) and tg is not None:
+        # A read-only host: a report, never a request. Sent once per run (only fresh runs reach here).
+        advice = {"restart": "restart it", "rollback": "roll it back", "escalate": "a person should look"}[result["proposal"]]
+        tg.call("sendMessage", chat_id=tg.chat_id,
+                text=f"{result['host']}: {result['container']} ({(result['category'] or '').replace('_', ' ')})\n\n"
+                     f"{result['explanation']}\n\nSuggested: {advice}. {result['reason']}\n"
+                     f"Read-only: nothing was changed.")
+        result["telegram"] = "reported (read-only)"
     elif result["live"] and result["proposal"] == Action.ESCALATE.value and tg is not None:
         tg.call("sendMessage", chat_id=tg.chat_id,
                 text=f"{result['container']} needs a person: {result['reason']}\n\n{result['explanation']}")

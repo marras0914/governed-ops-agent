@@ -114,6 +114,38 @@ services:
       gateway:
         condition: service_started
 
+  # The production host, read-only (profile "leo"; turn it on with COMPOSE_PROFILES=leo in .env). A tunnel to the
+  # docker-socket-proxy on leo, which refuses every change, through a key that leo only lets forward that one port;
+  # the gateway's `leo` server has only read tools; its incidents are reported, never acted on. docs/SECURITY.md.
+  leo-tunnel:
+    build:
+      context: .
+      dockerfile: Dockerfile.tunnel
+    image: opsagent-tunnel
+    container_name: opsagent-leo-tunnel
+    profiles: ["leo"]
+    network_mode: host
+    restart: unless-stopped
+    command: ["-N", "-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=3",
+              "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile=/keys/leo_known_hosts",
+              "-i", "/keys/leo", "-L", "127.0.0.1:23750:127.0.0.1:2375",
+              "${LEO_SSH_USER:?set LEO_SSH_USER in .env}@${LEO_SSH_HOST:?set LEO_SSH_HOST in .env}"]
+    volumes:
+      - ./keys:/keys:ro
+  watcher-leo:
+    <<: *agent
+    profiles: ["leo"]
+    container_name: opsagent-watcher-leo
+    command: ["watch", "--host", "leo", "--every", "60"]
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      gateway:
+        condition: service_started
+      leo-tunnel:
+        condition: service_started
+
   # The approval bot: long-polls Telegram and resumes a paused run when an allowed person taps Approve or Reject.
   # Without TELEGRAM_BOT_TOKEN it says so and exits (approvals then go through the API or `opsagent approve`).
   bot:
