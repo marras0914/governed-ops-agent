@@ -129,6 +129,8 @@ Telegram approvals use this project's own bot: put `TELEGRAM_BOT_TOKEN` in `.env
 
 Teams works too, through a Workflows webhook: set `OPSAGENT_NOTIFY=teams` and `TEAMS_WEBHOOK_URL`, then run `opsagent notify-test`. Reports and approval requests arrive as cards; a request card says how to answer (the API or `opsagent approve`), because a webhook can't take button taps. See [docs/PORTING.md](docs/PORTING.md).
 
+Reports in Telegram can also carry an "Ask Hermes" button, which hands the run to a [Hermes](https://github.com/NousResearch/hermes-agent) agent through a signed webhook: set `HERMES_WEBHOOK_URL` and `HERMES_WEBHOOK_SECRET` (see `.env.example`). Only a tap from an allowed user sends anything, and Hermes gets a copy of the report, not a way to approve. The other way round, `scripts/ssh-gate.sh` is a forced command for another agent's SSH key: it can list runs, read one, start a triage or run `doctor`, and nothing else (no approvals).
+
 Explanations come from Ollama (`OLLAMA_URL`, `OLLAMA_MODEL`). Kimi on Bedrock and Claude are fallbacks, used only when their keys are in `.env`; they get the evidence, redacted, never the raw logs.
 
 Without Docker, for the code and the tests (Python 3.12+):

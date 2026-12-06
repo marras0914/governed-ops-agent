@@ -65,6 +65,9 @@ services:
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
       TELEGRAM_ALLOWED_USERS: ${TELEGRAM_ALLOWED_USERS:-}
       TEAMS_WEBHOOK_URL: ${TEAMS_WEBHOOK_URL:-}
+      # Optional: an "Ask Hermes" button on Telegram reports (src/opsagent/notify/hermes.py)
+      HERMES_WEBHOOK_URL: ${HERMES_WEBHOOK_URL:-}
+      HERMES_WEBHOOK_SECRET: ${HERMES_WEBHOOK_SECRET:-}
     volumes:
       - .:/app
 

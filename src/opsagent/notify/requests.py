@@ -19,6 +19,7 @@ class RequestStore(Protocol):
     def get(self, key: str) -> dict | None: ...
     def add(self, key: str, thread: str, chat_id, message_id, channel: str = "telegram") -> None: ...
     def close(self, key: str, status: str) -> bool: ...  # True only for the first answer
+    def reopen(self, key: str) -> None: ...  # a hand-off that didn't go through can be tried again
 
 
 class MemoryStore:
@@ -40,6 +41,10 @@ class MemoryStore:
             return False
         row["status"] = status
         return True
+
+    def reopen(self, key):
+        if (row := self.rows.get(key)) and row["channel"] == "hermes":
+            row["status"] = "waiting"
 
 
 class PostgresStore:
@@ -77,3 +82,8 @@ class PostgresStore:
         r = self.conn.execute("UPDATE opsagent_approval_requests SET status = %s, answered_at = now() "
                               "WHERE key = %s AND status = 'waiting'", (status, key))
         return r.rowcount == 1
+
+    def reopen(self, key):
+        # Only a hand-off row: an approval, once answered, stays answered.
+        self.conn.execute("UPDATE opsagent_approval_requests SET status = 'waiting', answered_at = NULL "
+                          "WHERE key = %s AND channel = 'hermes'", (key,))

@@ -16,6 +16,7 @@ import urllib.request
 from typing import Callable
 
 from ..state import Approval
+from .hermes import HermesHandoff, handoff_key
 from .requests import RequestStore, key_for
 
 
@@ -26,9 +27,11 @@ class TelegramError(RuntimeError):
 class Telegram:
     name = "telegram"
 
-    def __init__(self, token: str, chat_id: int | None, allowed: set[int], http: Callable[[str, dict], dict] | None = None):
+    def __init__(self, token: str, chat_id: int | None, allowed: set[int], http: Callable[[str, dict], dict] | None = None,
+                 handoff: HermesHandoff | None = None):
         self.token, self.chat_id, self.allowed = token, chat_id, allowed
         self.http = http or self._http
+        self.handoff = handoff  # set: reports about a run get an "Ask Hermes" button
 
     @classmethod
     def from_env(cls) -> "Telegram | None":
@@ -38,7 +41,11 @@ class Telegram:
         if not token:
             return None
         allowed = {int(x) for x in (os.environ.get("TELEGRAM_ALLOWED_USERS") or chat or "").replace(" ", "").split(",") if x}
-        return cls(token, int(chat) if chat else None, allowed)
+        try:
+            handoff = HermesHandoff.from_env()
+        except ValueError:  # a bad optional button must not stop approvals; `opsagent doctor` says what's wrong
+            handoff = None
+        return cls(token, int(chat) if chat else None, allowed, handoff=handoff)
 
     @property
     def ready(self) -> bool:
@@ -56,9 +63,16 @@ class Telegram:
     def call(self, method: str, **params) -> dict:
         return self.http(method, params)
 
-    def report(self, text: str) -> None:
-        """A plain message to the chat: no buttons, nothing to answer."""
-        self.call("sendMessage", chat_id=self.chat_id, text=text)
+    def report(self, text: str, thread: str | None = None, store: RequestStore | None = None) -> None:
+        """A message to the chat. Nothing to approve; with a Hermes handoff set up and the run it's about, it has one
+        button, "Ask Hermes", which sends that run to Hermes when an allowed person taps it."""
+        if not (self.handoff and thread and store):
+            self.call("sendMessage", chat_id=self.chat_id, text=text)
+            return
+        key = handoff_key(thread)
+        msg = self.call("sendMessage", chat_id=self.chat_id, text=text,
+                        reply_markup={"inline_keyboard": [[{"text": "Ask Hermes", "callback_data": f"hx|{key}"}]]})
+        store.add(key, thread, self.chat_id, msg["message_id"], channel="hermes")
 
     def ask(self, request: dict, store: RequestStore) -> bool:
         """Send the approval message for a paused run, once. False if it was already sent."""
@@ -76,8 +90,10 @@ class Telegram:
         self.call("editMessageText", chat_id=int(row["chat_id"]), message_id=int(row["message_id"]), parse_mode="HTML",
                   text=text)
 
-    def handle(self, update: dict, store: RequestStore, resume: Callable[[str, Approval], str]) -> str | None:
-        """One update from getUpdates. Returns what happened, for the log."""
+    def handle(self, update: dict, store: RequestStore, resume: Callable[[str, Approval], str],
+               lookup: Callable[[str], dict | None] | None = None) -> str | None:
+        """One update from getUpdates. Returns what happened, for the log. `lookup` finds a run's saved summary, for
+        the "Ask Hermes" button."""
         cq = update.get("callback_query")
         if not cq:
             m = update.get("message") or {}
@@ -90,7 +106,9 @@ class Telegram:
             return f"refused a tap from user {user.get('id')}"
         choice, _, key = str(cq.get("data", "")).partition("|")
         row = store.get(key)
-        if choice not in ("ok", "no") or not row:
+        if choice == "hx" and row and row["channel"] == "hermes":
+            return self._hand_to_hermes(cq, user, key, row, store, lookup)
+        if choice not in ("ok", "no") or not row or row["channel"] == "hermes":
             self.call("answerCallbackQuery", callback_query_id=cq["id"], text="That request isn't known.")
             return "unknown request"
         decision = "approve" if choice == "ok" else "reject"
@@ -109,7 +127,30 @@ class Telegram:
                         f"<b>{'Approved' if decision == 'approve' else 'Rejected'} by {html.escape(who)}.</b>\n{html.escape(outcome)}")
         return f"{decision} {row['thread']}"
 
-    def run(self, store: RequestStore, resume: Callable[[str, Approval], str], poll: int = 30, log=print):
+    def _hand_to_hermes(self, cq: dict, user: dict, key: str, row: dict, store: RequestStore,
+                        lookup: Callable[[str], dict | None] | None) -> str:
+        """The first tap sends the run to Hermes; a failed send reopens the button so it can be tapped again."""
+        summary = lookup(row["thread"]) if self.handoff and lookup else None
+        if summary is None:
+            self.call("answerCallbackQuery", callback_query_id=cq["id"], text="Hermes isn't set up here, or the run is gone.")
+            return f"couldn't hand {row['thread']} to Hermes"
+        if not store.close(key, "handed"):
+            self.call("answerCallbackQuery", callback_query_id=cq["id"], text="Already handed to Hermes.")
+            return "already handed"
+        who = user.get("username") or user.get("first_name") or str(user.get("id"))
+        try:
+            self.handoff.send(summary, requested_by=who)
+        except Exception as e:  # HermesError, or anything else: the person must hear it didn't go
+            store.reopen(key)
+            self.call("answerCallbackQuery", callback_query_id=cq["id"], text="Couldn't reach Hermes; try again.")
+            return f"handoff failed for {row['thread']}: {type(e).__name__}: {e}"
+        self.call("answerCallbackQuery", callback_query_id=cq["id"], text="Sent to Hermes")
+        self._edit(row, f"{html.escape(cq.get('message', {}).get('text', ''))}\n\n"
+                        f"<b>Handed to Hermes by {html.escape(who)}.</b> It answers in its own chat.")
+        return f"handed {row['thread']} to Hermes"
+
+    def run(self, store: RequestStore, resume: Callable[[str, Approval], str], poll: int = 30, log=print,
+            lookup: Callable[[str], dict | None] | None = None):
         """The bot: long-poll for taps forever. Network errors back off and retry."""
         offset = None
         while True:
@@ -122,7 +163,7 @@ class Telegram:
             for u in updates:
                 offset = u["update_id"] + 1
                 try:
-                    if (what := self.handle(u, store, resume)):
+                    if (what := self.handle(u, store, resume, lookup)):
                         log(f"telegram: {what}")
                 except Exception as e:
                     log(f"telegram: couldn't handle an update: {type(e).__name__}: {e}")
