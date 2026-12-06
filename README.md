@@ -141,6 +141,8 @@ pytest                                                                    # Post
 python -m opsagent triage --fixture tests/fixtures/deploy_missing_module.json --no-model
 ```
 
+With `OPSAGENT_DB` set, the tests never touch that database: they use `<name>_test` on the same server, created on first use (tests/conftest.py). Running `pytest` on the box that runs the stack leaves its runs and approvals alone.
+
 ## Docs
 
 - [docs/PLAN.md](docs/PLAN.md): the 30-day plan, as adjusted, with progress and what changed
