@@ -142,7 +142,10 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print("opsagent bot: setup mode. Send /start to the bot; put the ids it replies with in .env as "
                   "TELEGRAM_CHAT_ID (and TELEGRAM_ALLOWED_USERS), then restart the bot.", flush=True)
-        tg.run(PostgresStore(dsn()), lambda thread, ap_: runs.answer(thread, ap_)["outcome"], log=lambda m: print(m, flush=True))
+        if tg.handoff:
+            print("opsagent bot: reports carry an 'Ask Hermes' button", flush=True)
+        tg.run(PostgresStore(dsn()), lambda thread, ap_: runs.answer(thread, ap_)["outcome"], log=lambda m: print(m, flush=True),
+               lookup=runs.lookup)
         return 0
 
     if a.cmd == "watch":

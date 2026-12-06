@@ -210,10 +210,27 @@ def notify(result: dict, graph, cfg) -> None:
     elif result["live"] and result["host"] and result["proposal"] not in (None, Action.NONE.value) and n is not None:
         # A read-only host: a report, never a request. Sent once per run (only fresh runs reach here).
         advice = {"restart": "restart it", "rollback": "roll it back", "escalate": "a person should look"}[result["proposal"]]
-        n.report(f"{result['host']}: {result['container']} ({(result['category'] or '').replace('_', ' ')})\n\n"
-                 f"{result['explanation']}\n\nSuggested: {advice}. {result['reason']}\n"
-                 f"Read-only: nothing was changed.")
+        _report(n, f"{result['host']}: {result['container']} ({(result['category'] or '').replace('_', ' ')})\n\n"
+                   f"{result['explanation']}\n\nSuggested: {advice}. {result['reason']}\n"
+                   f"Read-only: nothing was changed.", result.get("thread"))
         result["notified"] = f"reported, read-only ({n.name})"
     elif result["live"] and result["proposal"] == Action.ESCALATE.value and n is not None:
-        n.report(f"{result['container']} needs a person: {result['reason']}\n\n{result['explanation']}")
+        _report(n, f"{result['container']} needs a person: {result['reason']}\n\n{result['explanation']}", result.get("thread"))
         result["notified"] = f"told a person ({n.name})"
+
+
+def _report(n, text: str, thread: str) -> None:
+    """A report about one run. A channel that can hand runs to Hermes (Telegram with HERMES_WEBHOOK_* set) gets the
+    thread and the request store, for its "Ask Hermes" button; the others just get the text."""
+    if getattr(n, "handoff", None) and dsn():
+        from .notify.requests import PostgresStore
+
+        n.report(text, thread=thread, store=PostgresStore(dsn()))
+    else:
+        n.report(text)
+
+
+def lookup(thread: str) -> dict | None:
+    """A saved run's summary, or None. For the bot's "Ask Hermes" button."""
+    with postgres_saver(dsn()) as cp:
+        return saved(build_graph(NoReader(), checkpointer=cp), thread)

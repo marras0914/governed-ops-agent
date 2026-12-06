@@ -123,12 +123,27 @@ def check_api_token() -> tuple[str, str]:
     return (OK, "set") if len(token) >= 24 else (FAIL, "shorter than 24 characters: the API refuses it")
 
 
+def check_hermes() -> tuple[str, str]:
+    """The optional "Ask Hermes" button. Checked without calling Hermes: a call would start an agent run."""
+    from .notify.hermes import HermesHandoff
+
+    if not (os.environ.get("HERMES_WEBHOOK_URL", "").strip() or os.environ.get("HERMES_WEBHOOK_SECRET")):
+        return SKIP, "no Hermes handoff (HERMES_WEBHOOK_URL, HERMES_WEBHOOK_SECRET)"
+    try:
+        handoff = HermesHandoff.from_env()
+    except ValueError as e:
+        return FAIL, f"{e}: Telegram reports go out without the 'Ask Hermes' button"
+    if handoff is None:
+        return FAIL, "set both HERMES_WEBHOOK_URL and HERMES_WEBHOOK_SECRET, or neither"
+    return OK, "Telegram reports get an 'Ask Hermes' button (Hermes not called)"
+
+
 def doctor(gw_factory: Callable | None = None, log=print) -> int:
     from . import runs
 
     gw = (gw_factory or runs.gateway)()
     checks = [("policy", check_policy), ("database", check_database), ("gateway", lambda: check_gateway(gw)),
-              ("remote host", lambda: check_remote(gw)), ("chat channel", check_channel), ("api token", check_api_token)]
+              ("remote host", lambda: check_remote(gw)), ("chat channel", check_channel), ("hermes", check_hermes), ("api token", check_api_token)]
     failed = 0
     for name, fn in checks:
         try:
