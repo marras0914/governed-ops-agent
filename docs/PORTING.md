@@ -92,7 +92,8 @@ change (`triage/leo/...`), so earlier runs are still found.
   workflow URLs and `sig=` values.
 - [x] `doctor` checks the URL without calling it. `opsagent notify-test` posts one test card, for any channel.
 - [x] Tests with a fake HTTP client (`tests/test_teams.py`). 260 pass on raph.
-- [ ] A real card in a test channel (needs a webhook URL; see below).
+- [ ] A real card in a test channel, on the work deployment (needs a webhook URL; see below). The lab (raph) stays
+  on Telegram and never gets Teams settings.
 
 **Setting up the webhook.** In Teams, open the channel (or chat) and choose *Workflows*, then the template **"Post
 to a channel when a webhook request is received"** (or *"...to a chat..."*). Pick the team and channel and copy the
@@ -101,12 +102,15 @@ URL it shows. On the box: `TEAMS_WEBHOOK_URL=<url>` and `OPSAGENT_NOTIFY=teams` 
 For a request card: `docker compose run --rm agent triage --fixture tests/fixtures/deploy_missing_module.json
 --no-model`, then reject it with `opsagent approve`. The Telegram bot service idles while the channel is teams.
 
-Done when a fixture run on raph with `OPSAGENT_NOTIFY=teams` puts a readable card in a test channel.
+Done when a fixture run on the work deployment with `OPSAGENT_NOTIFY=teams` puts a readable card in a test channel.
 
 ### Phase 3: the target, read-only (about 1 day, plus the sign-off)
 
-- [ ] On the target: docker-socket-proxy pinned by digest, localhost only, `POST=0` (the same as leo). A dedicated SSH key restricted
-  in `authorized_keys` to forwarding that one port, with no shell.
+- [x] On the target: docker-socket-proxy pinned by digest, localhost only, `POST=0` (the same as leo). Scripted in
+  `scripts/prepare-target.sh` (no sudo; `proxy`, `check`, `undo`). Running on the work target since Dec 7; `check`
+  shows reads pass and restart, stop, kill, create, pull and delete get 403.
+- [ ] A dedicated SSH key restricted in `authorized_keys` to forwarding that one port, with no shell, limited to the
+  runner's address: `prepare-target.sh key 'ssh-ed25519 ...' <runner-ip>`. Waits on the runner VM.
 - [ ] On the runner: `.env` with `OPSAGENT_REMOTE_HOST`, `REMOTE_SSH_*`, `COMPOSE_PROFILES=remote`, and the
   target's protected list in `config/policy.json` (its databases, anything holding customer data).
 - [ ] `opsagent doctor`, then `docker compose up -d`. Prove a write is refused three ways, as SECURITY.md does for leo.
