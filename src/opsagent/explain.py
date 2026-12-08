@@ -117,7 +117,9 @@ class ModelExplainer:
         try:
             reply = self.model.invoke([("system", SYSTEM), ("human", prompt(state))])
             self.last_model = answered_by(reply)
-            text = str(getattr(reply, "content", reply)).strip()
+            # .text keeps only the answer: a reasoning model (Kimi on Bedrock) sends its reasoning as content blocks too,
+            # and str(content) would put that list, reasoning and all, in the report.
+            text = (reply.text if hasattr(reply, "text") else str(reply)).strip()
             return text or plain(state)
         except Exception as e:  # every model down must not stop triage; the run continues without one
             self.last_model = ""

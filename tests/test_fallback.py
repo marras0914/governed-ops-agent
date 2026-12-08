@@ -39,6 +39,16 @@ def test_the_cloud_model_takes_over_and_never_sees_the_raw_logs():
     assert out.proposal.action.value == "rollback"
 
 
+def test_a_reasoning_model_s_reasoning_stays_out_of_the_explanation():
+    # The shape Kimi K3.1 on Bedrock returns through ChatBedrockConverse: reasoning, then the answer.
+    reply = AIMessage(content=[
+        {"type": "reasoning_content", "reasoning_content": {"text": "The user wants... restart app-postgres?"}},
+        {"type": "text", "text": "The new image is missing a file."},
+    ], response_metadata={"model_name": "kimi-test"})
+    out = run(ModelExplainer(RunnableLambda(lambda _: reply)))
+    assert out.explanation == "The new image is missing a file." and out.explained_by == "kimi-test"
+
+
 def test_cloud_messages_are_redacted():
     msgs = for_cloud([("human", "Evidence: reached 10.0.0.7 via box.example.com\n<logs>\nsecret line\n</logs>")])
     assert msgs[0][1].startswith("Evidence: reached [ip] via [host]") and "secret line" not in msgs[0][1]
