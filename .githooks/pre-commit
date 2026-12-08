@@ -1,0 +1,14 @@
+#!/bin/sh
+# Refuses a commit whose .env.example holds a value: this repo is public, and real settings go in .env (gitignored).
+# Enable once per clone: git config core.hooksPath .githooks
+# The allowed defaults match tests/test_env_example.py. Prints names only, never values.
+git diff --cached --name-only | grep -qx '.env.example' || exit 0
+bad=$(git show :.env.example | tr -d '\r' | grep -nE '^[[:space:]]*[A-Za-z_][A-Za-z0-9_]*[[:space:]]*=[[:space:]]*[^[:space:]]' \
+  | grep -vxE '[0-9]+:(POSTGRES_DB=opsagent|POSTGRES_USER=opsagent|BEDROCK_MODEL=global\.moonshotai\.kimi-k3\.1|ANTHROPIC_MODEL=claude-haiku-4-5|LANGSMITH_PROJECT=governed-ops-agent)' \
+  | sed -E 's/^([0-9]+):[[:space:]]*([A-Za-z0-9_]+).*/  line \1: \2/')
+if [ -n "$bad" ]; then
+  echo "Commit refused: .env.example holds values (this repo is public; put them in .env):" >&2
+  echo "$bad" >&2
+  echo "Undo the edit with: git restore --staged --worktree .env.example" >&2
+  exit 1
+fi
