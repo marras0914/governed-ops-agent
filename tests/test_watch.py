@@ -100,6 +100,36 @@ def test_a_read_only_incident_is_reported_with_advice_never_paused_or_acted_on(m
     assert "Suggested: roll it back" in sent[0] and "Read-only: nothing was changed" in sent[0]
 
 
+class SharedHostGateway(RemoteGateway):
+    """A shared host: one team's crash-looping app next to someone else's, both in trouble."""
+
+    def call(self, tool, args, timeout=None):
+        if tool == f"{self.host}_list_containers":
+            self.calls.append(tool)
+            return [{"name": "billing-api", "image": "acme/billing-api:latest", "status": "restarting", "exit_code": 1},
+                    {"name": "family-hub", "image": "family-hub:latest", "status": "restarting", "exit_code": 1}]
+        if tool == f"{self.host}_get_container":
+            self.calls.append(f"{tool}:{args['name']}")
+        return super().call(tool, args, timeout)
+
+
+def test_watch_images_limits_a_shared_host_to_one_team_s_apps(monkeypatch):
+    from opsagent.rules import Policy
+
+    sent = fake_notifier(monkeypatch)
+    monkeypatch.setattr(runs, "dsn", lambda: None)
+    gw = SharedHostGateway("unused", "prod3")
+    out = check(gw, explain_factory=lambda: plain, now=NOW, log=lambda m: None, host="prod3",
+                policy=Policy(watch_images=["ACME/*"]))
+    assert [s["container"] for s in out] == ["billing-api"]
+    assert "prod3_get_container:family-hub" not in gw.calls, "an unwatched container isn't even read"
+    assert len(sent) == 1 and sent[0].startswith("prod3: billing-api")
+
+    gw = SharedHostGateway("unused", "prod3")
+    everything = check(gw, explain_factory=lambda: plain, now=NOW, log=lambda m: None, host="prod3", policy=Policy())
+    assert {s["container"] for s in everything} == {"billing-api", "family-hub"}, "no watch_images: every container"
+
+
 def test_a_read_only_incident_is_reported_once_however_often_the_watcher_looks(monkeypatch):
     if not __import__("os").environ.get("OPSAGENT_DB"):
         pytest.skip("needs Postgres (OPSAGENT_DB): one run per incident relies on checkpoints")

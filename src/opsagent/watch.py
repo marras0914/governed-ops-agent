@@ -21,7 +21,7 @@ from datetime import UTC, datetime, timedelta
 
 from . import runs
 from .explain import ModelExplainer
-from .rules import STOPPED_BY_SIGNAL
+from .rules import DEFAULT_POLICY, STOPPED_BY_SIGNAL, Policy, is_watched
 from .state import Incident
 
 RECENT = timedelta(hours=24)
@@ -72,8 +72,9 @@ def incident_for(c: dict, created_at: str | None, now: datetime, host: str = "")
                     host=host)
 
 
-def check(gw, explain_factory=ModelExplainer, now: datetime | None = None, log=print, host: str = "") -> list[dict]:
-    """One pass: triage every container in trouble. Returns the summaries."""
+def check(gw, explain_factory=ModelExplainer, now: datetime | None = None, log=print, host: str = "",
+          policy: Policy = DEFAULT_POLICY) -> list[dict]:
+    """One pass: triage every watched container in trouble (Policy.watch_images). Returns the summaries."""
     from .events import Done, Error
     from .tools.gateway import GatewayReader, tool_prefix
 
@@ -83,7 +84,7 @@ def check(gw, explain_factory=ModelExplainer, now: datetime | None = None, log=p
     replaced = replaced_services(containers)
     out = []
     for c in containers:
-        if not in_trouble(c, now, replaced):
+        if not is_watched(c.get("image", ""), policy) or not in_trouble(c, now, replaced):
             continue
         created = gw.call(f"{tool_prefix(host)}get_container", {"name": c["name"]}).get("created_at")
         incident = incident_for(c, created, now, host)
@@ -102,7 +103,8 @@ def watch(every: int = 60, once: bool = False, host: str = "", log=lambda m: pri
     if gw is None:
         log("watch: set CORDON_URL; the watcher only reaches containers through the gateway.")
         return 2
-    log(f"watch: checking {host or 'the local engine'} every {every} s" + (" (read-only)" if host else ""))
+    log(f"watch: checking {host or 'the local engine'} every {every} s" + (" (read-only)" if host else "")
+        + (f", images {', '.join(DEFAULT_POLICY.watch_images)} only" if DEFAULT_POLICY.watch_images else ""))
     while True:
         try:
             check(gw, log=log, host=host)
