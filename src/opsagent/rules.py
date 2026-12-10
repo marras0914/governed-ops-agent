@@ -46,12 +46,20 @@ class Policy(BaseModel):
                                                           ALWAYS_PROTECTED])
     recent_hours: int = Field(24, ge=1)  # recreated this recently counts as "just changed"
     crash_loop_restarts: int = Field(3, ge=1)
+    # Which containers the watcher looks at, by image (patterns like "yourorg/*"). Empty means all of them.
+    # A shared host can be limited to one team's apps: the others are never triaged or reported.
+    watch_images: list[str] = Field(default_factory=list)
 
     @field_validator("protected")
     @classmethod
     def _keep_own_stack(cls, v: list[str]) -> list[str]:
         v = [p.strip().lower() for p in v if p.strip()]
         return v if ALWAYS_PROTECTED in v else [*v, ALWAYS_PROTECTED]
+
+    @field_validator("watch_images")
+    @classmethod
+    def _clean_patterns(cls, v: list[str]) -> list[str]:
+        return [p.strip().lower() for p in v if p.strip()]
 
 
 def load_policy(path: str | None = None) -> Policy:
@@ -114,6 +122,11 @@ def classify(facts: ContainerFacts, policy: Policy = DEFAULT_POLICY, now: dateti
     if sigs:
         ev.append("log signatures: " + ", ".join(sigs))
     return Diagnosis(category=cat, signatures=sigs, recent_change=recent, evidence=ev)
+
+
+def is_watched(image: str, policy: Policy = DEFAULT_POLICY) -> bool:
+    """Whether the watcher looks at a container with this image (Policy.watch_images; empty: every one)."""
+    return not policy.watch_images or any(fnmatch((image or "").lower(), p) for p in policy.watch_images)
 
 
 def is_protected(container: str, policy: Policy = DEFAULT_POLICY) -> bool:

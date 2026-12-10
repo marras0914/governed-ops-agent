@@ -112,7 +112,8 @@ Done when a fixture run on the work deployment with `OPSAGENT_NOTIFY=teams` puts
 - [ ] A dedicated SSH key restricted in `authorized_keys` to forwarding that one port, with no shell, limited to the
   runner's address: `prepare-target.sh key 'ssh-ed25519 ...' <runner-ip>`. Waits on the runner VM.
 - [ ] On the runner: `.env` with `OPSAGENT_REMOTE_HOST`, `REMOTE_SSH_*`, `COMPOSE_PROFILES=remote`, and the
-  target's protected list in `config/policy.json` (its databases, anything holding customer data).
+  target's protected list in `config/policy.json` (its databases, anything holding customer data). On a shared host,
+  `watch_images` (e.g. `["yourorg/*"]`) limits the watcher to one team's images; others are never triaged or reported.
 - [ ] `opsagent doctor`, then `docker compose up -d`. Prove a write is refused three ways, as SECURITY.md does for leo.
 - [ ] Run for two weeks. Every report is reviewed, and false alarms become fixtures (with identifying parts removed,
   kept off the public repo if they come from work).
