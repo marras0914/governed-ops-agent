@@ -138,12 +138,45 @@ def check_hermes() -> tuple[str, str]:
     return OK, "Telegram reports get an 'Ask Hermes' button (Hermes not called)"
 
 
+def check_cloud_logs() -> tuple[str, str]:
+    from .explain import cloud_logs
+
+    try:
+        mode = cloud_logs()
+    except ValueError as e:
+        return FAIL, str(e)
+    if mode == "redacted":
+        return OK, "redacted: cloud models get the log lines, with secrets and personal data masked"
+    return OK, "withheld: cloud models never see log lines, only the evidence"
+
+
+def check_sources() -> tuple[str, str]:
+    """Code context (sources.py). Checked without calling the git host: `opsagent code-check` does that."""
+    import shutil
+
+    from .rules import DEFAULT_POLICY
+    from .sources import Sources
+
+    src = Sources.from_env()
+    if src is None:
+        return SKIP, "no code context (SOURCE_GIT_HOSTS)"
+    if shutil.which("git") is None:
+        return FAIL, "git isn't installed in this image: rebuild it (docker compose build)"
+    if not src.has_token:
+        return FAIL, (f"SOURCE_GIT_TOKEN isn't set: private repositories on {', '.join(src.hosts)} can't be read "
+                      "(a read-only token, .env only; or empty SOURCE_GIT_HOSTS to turn code context off)")
+    cached = len(list(src.root.glob("*/*.git"))) if src.root.is_dir() else 0
+    return OK, (f"{', '.join(src.hosts)}, token set; {len(DEFAULT_POLICY.sources)} image pattern(s) in the policy's sources; "
+                f"{cached} repositories mirrored in {src.root}/ (`opsagent code-check --container NAME` tries one)")
+
+
 def doctor(gw_factory: Callable | None = None, log=print) -> int:
     from . import runs
 
     gw = (gw_factory or runs.gateway)()
     checks = [("policy", check_policy), ("database", check_database), ("gateway", lambda: check_gateway(gw)),
-              ("remote host", lambda: check_remote(gw)), ("chat channel", check_channel), ("hermes", check_hermes), ("api token", check_api_token)]
+              ("remote host", lambda: check_remote(gw)), ("chat channel", check_channel), ("hermes", check_hermes),
+              ("api token", check_api_token), ("cloud logs", check_cloud_logs), ("source code", check_sources)]
     failed = 0
     for name, fn in checks:
         try:

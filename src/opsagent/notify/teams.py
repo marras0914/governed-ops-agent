@@ -81,6 +81,13 @@ def report_card(text: str) -> dict:
     return card(title, rest.split("\n\n"))
 
 
+def code_paragraph(r: dict) -> list[str]:
+    """Where the error points in the image's source (sources.py), when the run looked: [] or one paragraph."""
+    lines = ([f"Code: {r['code_hint']}"] if r.get("code_hint") else []) + (
+        [f"Read: {'; '.join(r['code_refs'])}"] if r.get("code_refs") else [])
+    return ["\n".join(lines)] if lines else []
+
+
 def request_card(r: dict) -> dict:
     action = {"restart": "Restart", "rollback": "Roll back"}.get(r["action"], r["action"])
     t = r["thread"]
@@ -88,7 +95,8 @@ def request_card(r: dict) -> dict:
            f"or the API: POST /runs/{t}/approval. The first answer wins.")
     test = bool(r.get("test"))
     return card(f"{TEST_TITLE if test else ''}{action} {r['container']}?",
-                [f"{r['category'].replace('_', ' ')}: {'; '.join(r['evidence'])}", r["explanation"], r["reason"], how],
+                [f"{r['category'].replace('_', ' ')}: {'; '.join(r['evidence'])}", r["explanation"], *code_paragraph(r),
+                 r["reason"], how],
                 footer=TEST_FOOTER if test else "Nothing changes until a person approves.", attention=not test)
 
 

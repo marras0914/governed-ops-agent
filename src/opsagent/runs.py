@@ -55,6 +55,23 @@ def notifier():
     return channels.from_env()
 
 
+def coder(explainer, incident: Incident):
+    """The code_hint step (sources.py), for a live container when SOURCE_GIT_HOSTS is set; replays never read a
+    repository. It asks the same models as the explanation."""
+    if not incident.live:
+        return None
+    from .sources import hinter_from_env
+
+    return hinter_from_env(getattr(explainer, "model", None))
+
+
+def code_lines(result: dict) -> str:
+    """The code hint and the lines it read, for a report ("" when there are none)."""
+    hint, refs = result.get("code_hint") or "", result.get("code_refs") or []
+    lines = ([f"Code: {hint}"] if hint else []) + ([f"Read: {'; '.join(refs)}"] if refs else [])
+    return "\n\n" + "\n".join(lines) if lines else ""
+
+
 def tell(state: TriageState) -> None:
     """A run that stopped in `recover`: let the person know, if a channel is set up."""
     if n := notifier():
@@ -213,11 +230,12 @@ def notify(result: dict, graph, cfg) -> None:
         # A read-only host: a report, never a request. Sent once per run (only fresh runs reach here).
         advice = {"restart": "restart it", "rollback": "roll it back", "escalate": "a person should look"}[result["proposal"]]
         _report(n, f"{result['host']}: {result['container']} ({(result['category'] or '').replace('_', ' ')})\n\n"
-                   f"{result['explanation']}\n\nSuggested: {advice}. {result['reason']}\n"
+                   f"{result['explanation']}{code_lines(result)}\n\nSuggested: {advice}. {result['reason']}\n"
                    f"Read-only: nothing was changed.", result.get("thread"))
         result["notified"] = f"reported, read-only ({n.name})"
     elif result["live"] and result["proposal"] == Action.ESCALATE.value and n is not None:
-        _report(n, f"{result['container']} needs a person: {result['reason']}\n\n{result['explanation']}", result.get("thread"))
+        _report(n, f"{result['container']} needs a person: {result['reason']}\n\n{result['explanation']}{code_lines(result)}",
+                result.get("thread"))
         result["notified"] = f"told a person ({n.name})"
 
 

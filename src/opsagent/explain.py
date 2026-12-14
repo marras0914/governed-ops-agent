@@ -55,15 +55,55 @@ def prompt(state: TriageState) -> str:
     )
 
 
-LOGS = re.compile(r"<logs>.*?</logs>", re.S)
+LOGS = re.compile(r"<logs>\n?(.*?)\n?</logs>", re.S)
 WITHHELD = "<logs>\n(withheld: raw logs stay on the local network; the evidence above includes their signatures)\n</logs>"
+CLOUD_LOGS = ("withheld", "redacted")
+
+# Personal data, on top of tracing.REDACTIONS (secrets, addresses, hosts, emails), for anything a cloud model sees.
+PII: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(r"\b\d{3}-\d{2}-\d{4}\b"), "[ssn]"),
+    (re.compile(r"(?<![\d-])(?:\d[ -]?){12,18}\d(?![\d-])"), "[card]"),
+    (re.compile(r"(?<![\w-])(?:\+?1[ .-]?)?\(?\d{3}\)?[ .-]\d{3}[ .-]\d{4}(?![\w-])"), "[phone]"),
+    (re.compile(r"\b\d{8,}\b"), "[number]"),  # account, meter and customer numbers; also epoch times, which is fine
+    (re.compile(r"\b\d{1,6}\s+(?:[A-Za-z0-9.'-]+\s+){1,4}(?:St|Street|Ave|Avenue|Rd|Road|Blvd|Boulevard|Dr|Drive|Ln|Lane|"
+                r"Ct|Court|Way|Pkwy|Parkway|Hwy|Highway|Pl|Place|Cir|Circle|Trl|Trail)\b\.?"), "[address]"),
+]
+# In log lines only (code would lose its meaning): the value after a field name that holds personal data.
+PII_FIELDS = re.compile(
+    r"(?i)([\"']?\b(?:first_?name|last_?name|full_?name|customer_?name|name|address(?:_?line)?_?\d?|street|city|"
+    r"zip(?:_?code)?|postal_?code|phone(?:_?number)?|mobile|email|dob|date_?of_?birth|ssn|account_?(?:number|no|num|id)|"
+    r"acct_?(?:no|num|number)?|customer_?id|meter_?(?:number|no|id))\b[\"']?\s*[:=]\s*)(\"[^\"]*\"|'[^']*'|[^\s,;}\])]+)")
+
+
+def cloud_logs() -> str:
+    """OPSAGENT_CLOUD_LOGS: what cloud models get of the log lines. `withheld` (the default): nothing, only the
+    evidence. `redacted`: the lines, with secrets and personal data masked. Anything else is a ValueError."""
+    mode = (os.environ.get("OPSAGENT_CLOUD_LOGS") or "withheld").strip().lower()
+    if mode not in CLOUD_LOGS:
+        raise ValueError(f"OPSAGENT_CLOUD_LOGS={mode!r}: use withheld or redacted")
+    return mode
+
+
+def redact_pii(text: str, fields: bool = False) -> str:
+    for pattern, repl in PII:
+        text = pattern.sub(repl, text)
+    return PII_FIELDS.sub(r"\1[redacted]", text) if fields else text
 
 
 def for_cloud(messages):
-    """What a cloud model may see: the same messages without the raw log lines, redacted (docs/SECURITY.md)."""
+    """What a cloud model may see (docs/SECURITY.md): the same messages, redacted, and without the raw log lines unless
+    OPSAGENT_CLOUD_LOGS=redacted, which keeps them with personal data masked too. A bad setting withholds them."""
     from .tracing import redact
 
-    return [(role, redact(LOGS.sub(WITHHELD, text))) for role, text in messages]
+    try:
+        keep = cloud_logs() == "redacted"
+    except ValueError:
+        keep = False
+
+    def logs(m: re.Match) -> str:
+        return f"<logs>\n{redact_pii(redact(m.group(1)), fields=True)}\n</logs>" if keep else WITHHELD
+
+    return [(role, redact_pii(redact(LOGS.sub(logs, text)))) for role, text in messages]
 
 
 def model_chain():

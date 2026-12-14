@@ -9,7 +9,8 @@ from urllib.parse import quote, urlsplit, urlunsplit
 
 import pytest
 
-CLEARED = ("LANGSMITH_API_KEY", "LANGCHAIN_API_KEY", "OPSAGENT_NOTIFY", "OPSAGENT_REMOTE_HOST")
+CLEARED = ("LANGSMITH_API_KEY", "LANGCHAIN_API_KEY", "OPSAGENT_NOTIFY", "OPSAGENT_REMOTE_HOST", "OPSAGENT_CLOUD_LOGS",
+           "SOURCE_GIT_HOSTS", "SOURCE_GIT_TOKEN", "SOURCE_DIR")
 
 
 def sibling_test_database(live: str) -> str:
