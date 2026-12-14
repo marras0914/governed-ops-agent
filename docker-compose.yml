@@ -93,6 +93,15 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./audit:/audit
       - ./config:/app/config:ro   # the site's policy file, at the same path as in the agent services
+    # Healthy once it answers HTTP at all (401 without the token counts): the services below wait for this, so a
+    # watcher's first check doesn't race the gateway's start and fail with "couldn't reach the gateway".
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:7777/mcp').then(() => process.exit(0), () => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+      start_interval: 2s
 
   # The HTTP API (src/opsagent/api.py): 127.0.0.1:8077, every route but /health needs OPSAGENT_API_TOKEN.
   api:
@@ -105,7 +114,7 @@ services:
       postgres:
         condition: service_healthy
       gateway:
-        condition: service_started
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8077/health', timeout=3)"]
       interval: 30s
@@ -124,7 +133,7 @@ services:
       postgres:
         condition: service_healthy
       gateway:
-        condition: service_started
+        condition: service_healthy
 
   # A production host, read-only (profile "remote": COMPOSE_PROFILES=remote in .env, with OPSAGENT_REMOTE_HOST naming
   # it). A tunnel to the docker-socket-proxy on that host, which refuses every change, through a key the host only
@@ -160,7 +169,7 @@ services:
       postgres:
         condition: service_healthy
       gateway:
-        condition: service_started
+        condition: service_healthy
       remote-tunnel:
         condition: service_started
 
