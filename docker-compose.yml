@@ -65,6 +65,7 @@ services:
       # the /app mount below) and the code a stack trace points to goes into the report. The token: read-only, .env only.
       SOURCE_GIT_HOSTS: ${SOURCE_GIT_HOSTS:-}
       SOURCE_GIT_TOKEN: ${SOURCE_GIT_TOKEN:-}
+      OPSAGENT_PROPOSE_PATCHES: ${OPSAGENT_PROPOSE_PATCHES:-}   # 1: a checked diff in alerts with a code hint; never applied
       LANGSMITH_API_KEY: ${LANGSMITH_API_KEY:-}
       LANGSMITH_PROJECT: ${LANGSMITH_PROJECT:-}
       LANGSMITH_ENDPOINT: ${LANGSMITH_ENDPOINT:-https://api.smith.langchain.com}

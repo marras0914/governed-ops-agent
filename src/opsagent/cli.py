@@ -1,7 +1,7 @@
 """`opsagent`: triage a container, answer a paused run, resume one that was cut off, list a run's checkpoints, run the
 Telegram bot, watch the engine for trouble, serve the API, check a box's setup (doctor), post a daily status card
-(daily), send a test message to the chat channel (notify-test), or check that a container's code can be read
-(code-check). The run logic lives in runs.py; this is the shell.
+(daily), send a test message to the chat channel (notify-test), check that a container's code can be read
+(code-check), or print a run's proposed patch (patch). The run logic lives in runs.py; this is the shell.
 
 With OPSAGENT_DB set, every step is checkpointed in Postgres under the incident's thread
 (`triage/<container>/<started>`). A proposed restart or rollback pauses the run for a person: the chat channel
@@ -106,13 +106,19 @@ def main(argv: list[str] | None = None) -> int:
     cc.add_argument("--host", default="", help="a read-only host behind the gateway (e.g. leo)")
     cc.add_argument("--show", action="store_true", help="print the code lines too")
     cc.add_argument("--hint", action="store_true", help="also ask the model for the code hint, as a run would")
+    cc.add_argument("--propose", action="store_true", help="also ask for a fix as a diff and check it; nothing is applied")
+    cc.add_argument("--frame", action="append", default=[], metavar="PATH:LINE",
+                    help="simulate a stack trace at this file and line (repeatable), to try a container that isn't failing")
+    cc.add_argument("--error", default="", help="the error line for the simulated trace")
+    pt = sub.add_parser("patch", help="print a run's proposed patch (OPSAGENT_PROPOSE_PATCHES); it was never applied")
+    pt.add_argument("--thread", required=True)
     s = sub.add_parser("api", help="serve the HTTP API (needs OPSAGENT_API_TOKEN)")
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=8077)
     a = ap.parse_args(argv)
     tracing.disable_automatic_tracing()
 
-    needs_db = a.cmd in ("approve", "history", "bot", "resume", "watch")
+    needs_db = a.cmd in ("approve", "history", "bot", "resume", "watch", "patch")
     if needs_db and not dsn():
         print(f"Set OPSAGENT_DB to use '{a.cmd}'.", file=sys.stderr)
         return 2
@@ -186,7 +192,19 @@ def main(argv: list[str] | None = None) -> int:
         from .sources import code_check
 
         a.fixture, a.started = None, "manual"  # a live container, read like triage reads it; no run is started
-        return code_check(source(a)[0], a.container, show=a.show, hint=a.hint)
+        return code_check(source(a)[0], a.container, show=a.show, hint=a.hint, propose=a.propose, frame=a.frame,
+                          error=a.error)
+
+    if a.cmd == "patch":
+        s = runs.lookup(a.thread)
+        if s is None:
+            print(f"No saved run called {a.thread}.", file=sys.stderr)
+            return 1
+        if not s.get("patch"):
+            print(f"{a.thread} has no proposed patch.", file=sys.stderr)
+            return 1
+        print(s["patch"], end="")
+        return 0
 
     if a.cmd == "api":
         from .api import serve

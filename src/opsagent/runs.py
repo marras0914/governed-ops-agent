@@ -66,10 +66,15 @@ def coder(explainer, incident: Incident):
 
 
 def code_lines(result: dict) -> str:
-    """The code hint and the lines it read, for a report ("" when there are none)."""
+    """The code hint, the lines it read and a proposed patch, for a report ("" when there are none)."""
     hint, refs = result.get("code_hint") or "", result.get("code_refs") or []
     lines = ([f"Code: {hint}"] if hint else []) + ([f"Read: {'; '.join(refs)}"] if refs else [])
-    return "\n\n" + "\n".join(lines) if lines else ""
+    text = "\n\n" + "\n".join(lines) if lines else ""
+    if result.get("patch"):
+        from .patches import patch_block
+
+        text += "\n\n" + patch_block(result["patch"])
+    return text
 
 
 def tell(state: TriageState) -> None:
@@ -88,6 +93,9 @@ def summary(out: TriageState, thread: str, waiting: bool) -> dict:
         "evidence": out.diagnosis.evidence if out.diagnosis else [],
         "explanation": out.explanation,
         "explained_by": out.explained_by,
+        "code_hint": out.code_hint,
+        "code_refs": out.code_refs,
+        "patch": out.patch,
         "proposal": out.proposal.action.value if out.proposal else None,
         "reason": out.proposal.reason if out.proposal else "",
         "needs_approval": out.proposal.needs_approval if out.proposal else False,
@@ -135,7 +143,7 @@ def triage(reader, incident: Incident, explainer, *, model: str = "none", thread
         # A read-only host's incident gets no writer and is never paused for approval: it ends with the proposal as advice.
         graph = build_graph(reader, explainer, checkpointer=cp, crash_at=crash_at, on_recover=tell,
                             writer=None if incident.read_only else writer(),
-                            ask_approval=False if incident.read_only else None)
+                            ask_approval=False if incident.read_only else None, coder=coder(explainer, incident))
         cfg = tracing.run_config(thread, live=incident.live, model=model, kind="resume" if resume_only else "triage")
         if cp is None:
             for e in _stream(graph, TriageState(incident=incident), cfg, thread, checkpointed=False):

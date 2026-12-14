@@ -61,6 +61,7 @@ def approval_request(state: TriageState) -> dict:
         "action": state.proposal.action.value,
         "reason": state.proposal.reason,
         **({"code_hint": state.code_hint, "code_refs": state.code_refs} if state.code_hint or state.code_refs else {}),
+        **({"patch": state.patch} if state.patch else {}),
     }
 
 
@@ -68,7 +69,7 @@ def build_graph(reader: ContainerReader, explainer: Explainer = plain, policy: P
                 clock: Callable[[], datetime] = lambda: datetime.now(UTC), checkpointer=None, crash_at: str | None = None,
                 ask_approval: bool | None = None, writer: Callable[[str, str, str], dict] | None = None,
                 on_recover: Callable[[TriageState], None] | None = None,
-                coder: Callable[[TriageState], tuple[str, list[str]]] | None = None):
+                coder: Callable[[TriageState], tuple] | None = None):
     ask = checkpointer is not None if ask_approval is None else ask_approval
 
     def step(name: str, fn):
@@ -99,9 +100,12 @@ def build_graph(reader: ContainerReader, explainer: Explainer = plain, policy: P
     def explain(s: TriageState):
         text = explainer(s)
         out = {"explanation": text, "explained_by": getattr(explainer, "last_model", ""), "path": ["explain"]}
-        if coder is not None:  # the code the error points to (sources.py): a hint for the person, never a decision
-            try:
-                out["code_hint"], out["code_refs"] = coder(s)
+        if coder is not None:  # the code the error points to (sources.py): a hint for the person, never a decision;
+            try:              # with patches on, also a proposed diff (patches.py), shown and never applied
+                hint, refs, *patch = coder(s)
+                out["code_hint"], out["code_refs"] = hint, refs
+                if patch and patch[0]:
+                    out["patch"] = patch[0]
             except Exception:
                 pass
         return out

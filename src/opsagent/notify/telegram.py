@@ -11,6 +11,7 @@ from __future__ import annotations
 import html
 import json
 import os
+import re
 import time
 import urllib.request
 from typing import Callable
@@ -66,11 +67,15 @@ class Telegram:
     def report(self, text: str, thread: str | None = None, store: RequestStore | None = None) -> None:
         """A message to the chat. Nothing to approve; with a Hermes handoff set up and the run it's about, it has one
         button, "Ask Hermes", which sends that run to Hermes when an allowed person taps it."""
+        fmt = {"text": fenced_html(text), "parse_mode": "HTML"} if "```" in text else {"text": text}
+        if len(fmt["text"]) > 4096:  # Telegram's limit: drop the patch rather than the report
+            fmt = {"text": re.sub(r"^```.*?^```[ \t]*$", "(too long for Telegram: opsagent patch --thread THREAD shows it)",
+                                  text, flags=re.S | re.M)[:4096]}
         if not (self.handoff and thread and store):
-            self.call("sendMessage", chat_id=self.chat_id, text=text)
+            self.call("sendMessage", chat_id=self.chat_id, **fmt)
             return
         key = handoff_key(thread)
-        msg = self.call("sendMessage", chat_id=self.chat_id, text=text,
+        msg = self.call("sendMessage", chat_id=self.chat_id, **fmt,
                         reply_markup={"inline_keyboard": [[{"text": "Ask Hermes", "callback_data": f"hx|{key}"}]]})
         store.add(key, thread, self.chat_id, msg["message_id"], channel="hermes")
 
@@ -169,13 +174,22 @@ class Telegram:
                     log(f"telegram: couldn't handle an update: {type(e).__name__}: {e}")
 
 
+def fenced_html(text: str) -> str:
+    """Plain report text as Telegram HTML: everything escaped, and each ``` fenced block (a proposed patch) in <pre>."""
+    parts = re.split(r"^```[ \t]*\n(.*?)\n?^```[ \t]*$", text, flags=re.S | re.M)
+    return "".join(f"<pre>{html.escape(p)}</pre>" if i % 2 else html.escape(p) for i, p in enumerate(parts))
+
+
 def request_text(r: dict) -> str:
     e = html.escape
+    from ..patches import PATCH_HEAD
     from .teams import TEST_FOOTER, TEST_TITLE, code_paragraph
 
     action = {"restart": "Restart", "rollback": "Roll back"}.get(r["action"], r["action"])
     test = bool(r.get("test"))
     code = "".join(f"{e(p)}\n\n" for p in code_paragraph(r))
+    if r.get("patch"):
+        code += f"{e(PATCH_HEAD)}\n<pre>{e(r['patch'].rstrip())}</pre>\n\n"
     return (f"<b>{e(TEST_TITLE) if test else ''}{e(action)} {e(r['container'])}?</b>\n"
             f"{e(r['category'].replace('_', ' '))}: {e('; '.join(r['evidence']))}\n\n"
             f"{e(r['explanation'])}\n\n"

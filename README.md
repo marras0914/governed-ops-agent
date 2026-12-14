@@ -143,6 +143,8 @@ Reports can also point at the code. When a crashing container's logs end in a st
 
 Set `SOURCE_GIT_HOSTS` (the only hosts it may contact, e.g. `github.com`) and `SOURCE_GIT_TOKEN` (read-only), then `docker compose run --rm agent code-check --container your-app` shows what a run would find. Repositories are read-only partial mirrors in `./sources`; `doctor` has a "source code" line. The hint is advice for the person: the rules still choose the action.
 
+With `OPSAGENT_PROPOSE_PATCHES=1` an alert with a code hint can also carry a proposed fix: a small unified diff (at most 3 files and 50 lines, only the files read, never build, dependency or config files) that applied cleanly to the image's commit in a scratch folder. It is shown, never applied, and nothing is written to the repository. `opsagent patch --thread THREAD` prints a run's patch; `code-check --container NAME --propose` tries it, and `--frame src/file.js:42 --error "TypeError: ..."` simulates a stack trace on a container that isn't failing.
+
 Without Docker, for the code and the tests (Python 3.12+):
 
 ```

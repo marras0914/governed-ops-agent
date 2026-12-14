@@ -65,8 +65,16 @@ def card(title: str, paragraphs: list[str], footer: str = "", attention: bool = 
     """An Adaptive Card as the webhook expects it: a message with one card attachment."""
     body = [paragraph(run(title, weight="Bolder", size="Medium", color="Attention" if attention else "Default"))]
     for p in paragraphs:  # one block per line (a TextRun's own line breaks aren't reliably shown), space between paragraphs
-        lines = [line for line in p.strip().split("\n") if line.strip()]
-        body += [paragraph(run(line), spacing="Medium" if i == 0 else "None") for i, line in enumerate(lines)]
+        fixed, first = False, True
+        for line in p.strip().split("\n"):
+            if line.strip() == "```":  # a fenced block (a proposed patch): its lines in a fixed-width font, blanks kept
+                fixed = not fixed
+                continue
+            if not (fixed or line.strip()):
+                continue
+            style = {"fontType": "Monospace", "size": "Small"} if fixed else {}
+            body.append(paragraph(run(line if line.strip() else " ", **style), spacing="Medium" if first else "None"))
+            first = False
     if footer:
         body.append(paragraph(run(footer, isSubtle=True, italic=True), spacing="Medium"))
     return {"type": "message", "attachments": [{
@@ -88,6 +96,13 @@ def code_paragraph(r: dict) -> list[str]:
     return ["\n".join(lines)] if lines else []
 
 
+def patch_paragraph(r: dict) -> list[str]:
+    """A proposed fix (patches.py), shown and never applied: [] or one fenced paragraph."""
+    from ..patches import patch_block
+
+    return [patch_block(r["patch"])] if r.get("patch") else []
+
+
 def request_card(r: dict) -> dict:
     action = {"restart": "Restart", "rollback": "Roll back"}.get(r["action"], r["action"])
     t = r["thread"]
@@ -96,7 +111,7 @@ def request_card(r: dict) -> dict:
     test = bool(r.get("test"))
     return card(f"{TEST_TITLE if test else ''}{action} {r['container']}?",
                 [f"{r['category'].replace('_', ' ')}: {'; '.join(r['evidence'])}", r["explanation"], *code_paragraph(r),
-                 r["reason"], how],
+                 *patch_paragraph(r), r["reason"], how],
                 footer=TEST_FOOTER if test else "Nothing changes until a person approves.", attention=not test)
 
 
