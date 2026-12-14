@@ -49,6 +49,8 @@ services:
       OPSAGENT_NOTIFY: ${OPSAGENT_NOTIFY:-}
       OPSAGENT_POLICY: ${OPSAGENT_POLICY:-}
       OPSAGENT_REMOTE_HOST: ${OPSAGENT_REMOTE_HOST:-}
+      DAILY_AT: ${DAILY_AT:-}   # the daily status card (empty: 07:30 America/Chicago)
+      DAILY_TZ: ${DAILY_TZ:-}
       OLLAMA_URL: ${OLLAMA_URL:-}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-}
       # Cloud fallback models, only when their keys are set (they never see raw logs; see docs/SECURITY.md)
@@ -128,6 +130,20 @@ services:
     profiles: []
     container_name: opsagent-watcher
     command: ["watch", "--every", "60"]
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      gateway:
+        condition: service_healthy
+
+  # One status card a day in the chat channel (src/opsagent/daily.py): the runner, the stack, the read-only host's
+  # watched containers, the last 24 hours' runs, and a model probe. Only reads.
+  daily:
+    <<: *agent
+    profiles: []
+    container_name: opsagent-daily
+    command: ["daily"]
     restart: unless-stopped
     depends_on:
       postgres:
