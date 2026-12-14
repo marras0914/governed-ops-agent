@@ -7,9 +7,11 @@ Docker engine (DOCKER_HOST, e.g. ssh://staging) through the SDK and only calls i
 from __future__ import annotations
 
 import json
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol
+from urllib.parse import urlsplit, urlunsplit
 
 from ..state import ContainerFacts
 
@@ -53,6 +55,7 @@ class DockerReader:
         a = c.attrs
         st = a.get("State", {})
         raw = c.logs(tail=LOG_LINES, timestamps=False).decode("utf-8", "replace").splitlines()
+        repo, commit = source_labels(a.get("Config", {}).get("Labels") or {})
         return ContainerFacts(
             status=st.get("Status", ""),
             exit_code=st.get("ExitCode"),
@@ -65,7 +68,26 @@ class DockerReader:
             created_at=_ts(a.get("Created")),
             observed_at=now,
             logs=raw[-LOG_LINES:],
+            source_repo=repo,
+            source_commit=commit,
         )
+
+
+# Labels that say where an image was built from, most specific first: the OCI standard, then Azure Pipelines' own.
+REPO_LABELS = ("org.opencontainers.image.source", "com.azure.dev.image.build.repository.uri")
+COMMIT_LABELS = ("org.opencontainers.image.revision", "com.azure.dev.image.build.sourceversion")
+COMMIT = re.compile(r"^[0-9a-f]{7,64}$")
+
+
+def source_labels(labels: dict) -> tuple[str, str]:
+    """(repository URL, commit) from an image's labels; "" for either that's missing or doesn't look right. Only these
+    two are read: other labels can carry anything. A user name or password in the URL is dropped."""
+    repo = next((str(labels[k]).strip() for k in REPO_LABELS if labels.get(k)), "")
+    parts = urlsplit(repo)
+    host = parts.netloc.rpartition("@")[2]  # without user:password@
+    repo = urlunsplit((parts.scheme, host, parts.path, "", "")) if parts.scheme in ("https", "http") and host else ""
+    commit = next((str(labels[k]).strip().lower() for k in COMMIT_LABELS if labels.get(k)), "")
+    return repo, commit if COMMIT.match(commit) else ""
 
 
 def _ts(value: str | None) -> datetime | None:

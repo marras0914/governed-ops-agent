@@ -133,7 +133,15 @@ Once a day the `daily` service posts a status card to the chat channel, so a qui
 
 Reports in Telegram can also carry an "Ask Hermes" button, which hands the run to a [Hermes](https://github.com/NousResearch/hermes-agent) agent through a signed webhook: set `HERMES_WEBHOOK_URL` and `HERMES_WEBHOOK_SECRET` (see `.env.example`). Only a tap from an allowed user sends anything, and Hermes gets a copy of the report, not a way to approve. The other way round, `scripts/ssh-gate.sh` is a forced command for another agent's SSH key: it can list runs, read one, start a triage or run `doctor`, and nothing else (no approvals).
 
-Explanations come from Ollama (`OLLAMA_URL`, `OLLAMA_MODEL`). Kimi on Bedrock and Claude are fallbacks, used only when their keys are in `.env`; they get the evidence, redacted, never the raw logs.
+Explanations come from Ollama (`OLLAMA_URL`, `OLLAMA_MODEL`). Kimi on Bedrock and Claude are fallbacks, used only when their keys are in `.env`; they get the evidence, redacted, never the raw logs (unless a deployment opts in with `OPSAGENT_CLOUD_LOGS=redacted`, which sends the lines with secrets and personal data masked; see [docs/SECURITY.md](docs/SECURITY.md)).
+
+Reports can also point at the code. When a crashing container's logs end in a stack trace (Node or Python), the agent finds the repository its image was built from, reads the lines around the app's own frames at the exact commit, and adds a short "Code:" hint and the lines it read to the card. The repository comes from the image's labels (`org.opencontainers.image.source` and `.revision`, or Azure Pipelines' `com.azure.dev.image.build.repository.uri` and `.sourceversion`), or, for images built by hand, from the policy file:
+
+```json
+"sources": {"yourorg/your-app*": "https://github.com/yourorg/your-app"}
+```
+
+Set `SOURCE_GIT_HOSTS` (the only hosts it may contact, e.g. `github.com`) and `SOURCE_GIT_TOKEN` (read-only), then `docker compose run --rm agent code-check --container your-app` shows what a run would find. Repositories are read-only partial mirrors in `./sources`; `doctor` has a "source code" line. The hint is advice for the person: the rules still choose the action.
 
 Without Docker, for the code and the tests (Python 3.12+):
 

@@ -49,6 +49,14 @@ class Policy(BaseModel):
     # Which containers the watcher looks at, by image (patterns like "yourorg/*"). Empty means all of them.
     # A shared host can be limited to one team's apps: the others are never triaged or reported.
     watch_images: list[str] = Field(default_factory=list)
+    # Where an image's code lives when its labels don't say: image pattern -> repository URL (sources.py). The commit
+    # still comes from the image's labels; without one, the default branch is read and the card says so.
+    sources: dict[str, str] = Field(default_factory=dict)
+
+    @field_validator("sources")
+    @classmethod
+    def _clean_sources(cls, v: dict[str, str]) -> dict[str, str]:
+        return {k.strip().lower(): u.strip() for k, u in v.items() if k.strip() and u.strip()}
 
     @field_validator("protected")
     @classmethod

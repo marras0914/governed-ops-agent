@@ -60,6 +60,11 @@ services:
       BEDROCK_MODEL: ${BEDROCK_MODEL:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-}
+      OPSAGENT_CLOUD_LOGS: ${OPSAGENT_CLOUD_LOGS:-}   # withheld (default) or redacted: what cloud models get of log lines
+      # Code context (src/opsagent/sources.py): repositories on these hosts are mirrored read-only in ./sources (inside
+      # the /app mount below) and the code a stack trace points to goes into the report. The token: read-only, .env only.
+      SOURCE_GIT_HOSTS: ${SOURCE_GIT_HOSTS:-}
+      SOURCE_GIT_TOKEN: ${SOURCE_GIT_TOKEN:-}
       LANGSMITH_API_KEY: ${LANGSMITH_API_KEY:-}
       LANGSMITH_PROJECT: ${LANGSMITH_PROJECT:-}
       LANGSMITH_ENDPOINT: ${LANGSMITH_ENDPOINT:-https://api.smith.langchain.com}

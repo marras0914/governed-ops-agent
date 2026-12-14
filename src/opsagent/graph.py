@@ -60,13 +60,15 @@ def approval_request(state: TriageState) -> dict:
         "explanation": state.explanation,
         "action": state.proposal.action.value,
         "reason": state.proposal.reason,
+        **({"code_hint": state.code_hint, "code_refs": state.code_refs} if state.code_hint or state.code_refs else {}),
     }
 
 
 def build_graph(reader: ContainerReader, explainer: Explainer = plain, policy: Policy = DEFAULT_POLICY,
                 clock: Callable[[], datetime] = lambda: datetime.now(UTC), checkpointer=None, crash_at: str | None = None,
                 ask_approval: bool | None = None, writer: Callable[[str, str, str], dict] | None = None,
-                on_recover: Callable[[TriageState], None] | None = None):
+                on_recover: Callable[[TriageState], None] | None = None,
+                coder: Callable[[TriageState], tuple[str, list[str]]] | None = None):
     ask = checkpointer is not None if ask_approval is None else ask_approval
 
     def step(name: str, fn):
@@ -96,7 +98,13 @@ def build_graph(reader: ContainerReader, explainer: Explainer = plain, policy: P
 
     def explain(s: TriageState):
         text = explainer(s)
-        return {"explanation": text, "explained_by": getattr(explainer, "last_model", ""), "path": ["explain"]}
+        out = {"explanation": text, "explained_by": getattr(explainer, "last_model", ""), "path": ["explain"]}
+        if coder is not None:  # the code the error points to (sources.py): a hint for the person, never a decision
+            try:
+                out["code_hint"], out["code_refs"] = coder(s)
+            except Exception:
+                pass
+        return out
 
     def decide_node(s: TriageState):
         return {"proposal": decide(s.incident, s.diagnosis, s.facts, policy), "path": ["decide"]}

@@ -2,5 +2,6 @@
   "protected": ["*postgres*", "*mariadb*", "*mysql*", "*redis*", "*db*", "*adguard*", "opsagent-*"],
   "recent_hours": 24,
   "crash_loop_restarts": 3,
-  "watch_images": []
+  "watch_images": [],
+  "sources": {}
 }

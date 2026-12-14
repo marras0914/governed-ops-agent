@@ -50,6 +50,9 @@ class ContainerFacts(BaseModel):
     created_at: datetime | None = None  # when the container was last (re)created
     observed_at: datetime | None = None
     logs: list[str] = Field(default_factory=list)  # the last lines, oldest first; untrusted text
+    # Where the image was built from, from its labels (sources.py); "" when the image doesn't say.
+    source_repo: str = ""  # the repository URL, without any user name or password
+    source_commit: str = ""  # the exact commit
 
 
 class Category(StrEnum):
@@ -106,6 +109,8 @@ class TriageState(BaseModel):
     diagnosis: Diagnosis | None = None
     explanation: str = ""
     explained_by: str = ""  # the model that wrote the explanation ("" when it's the plain fallback)
+    code_hint: str = ""  # where in the image's source the error points, and why (sources.py); "" when not looked up
+    code_refs: list[str] = Field(default_factory=list)  # the source lines read for it: repo path:line @ commit
     proposal: Proposal | None = None
     approval: Approval | None = None
     outcome: str = ""  # what happened after the decision

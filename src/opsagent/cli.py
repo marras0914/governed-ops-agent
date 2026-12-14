@@ -1,6 +1,7 @@
 """`opsagent`: triage a container, answer a paused run, resume one that was cut off, list a run's checkpoints, run the
 Telegram bot, watch the engine for trouble, serve the API, check a box's setup (doctor), post a daily status card
-(daily), or send a test message to the chat channel (notify-test). The run logic lives in runs.py; this is the shell.
+(daily), send a test message to the chat channel (notify-test), or check that a container's code can be read
+(code-check). The run logic lives in runs.py; this is the shell.
 
 With OPSAGENT_DB set, every step is checkpointed in Postgres under the incident's thread
 (`triage/<container>/<started>`). A proposed restart or rollback pauses the run for a person: the chat channel
@@ -100,6 +101,11 @@ def main(argv: list[str] | None = None) -> int:
     dl = sub.add_parser("daily", help="post a status card every day at DAILY_AT in DAILY_TZ (default 07:30 America/Chicago)")
     dl.add_argument("--once", action="store_true", help="post one card now and exit")
     sub.add_parser("notify-test", help="send one test message to the chat channel (OPSAGENT_NOTIFY)")
+    cc = sub.add_parser("code-check", help="find a container's repository and read the code its errors point to (SOURCE_GIT_*)")
+    cc.add_argument("--container", required=True)
+    cc.add_argument("--host", default="", help="a read-only host behind the gateway (e.g. leo)")
+    cc.add_argument("--show", action="store_true", help="print the code lines too")
+    cc.add_argument("--hint", action="store_true", help="also ask the model for the code hint, as a run would")
     s = sub.add_parser("api", help="serve the HTTP API (needs OPSAGENT_API_TOKEN)")
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=8077)
@@ -175,6 +181,12 @@ def main(argv: list[str] | None = None) -> int:
                  "channel. Nothing was changed anywhere.")
         print(f"sent ({n.name})")
         return 0
+
+    if a.cmd == "code-check":
+        from .sources import code_check
+
+        a.fixture, a.started = None, "manual"  # a live container, read like triage reads it; no run is started
+        return code_check(source(a)[0], a.container, show=a.show, hint=a.hint)
 
     if a.cmd == "api":
         from .api import serve
