@@ -107,3 +107,10 @@ def test_allowed_defaults_to_the_private_chat(monkeypatch):
 def test_request_text_reads_well():
     t = request_text(REQ)
     assert t.startswith("<b>Roll back family-app?</b>\ncrash loop: restarting, 6 restarts")
+    assert "Test" not in t
+
+
+def test_a_request_from_a_replayed_sample_says_it_is_a_test():
+    t = request_text({**REQ, "test": True})
+    assert t.startswith("<b>Test: Roll back family-app?</b>")
+    assert t.endswith("<i>Test only: a replayed sample incident, not a real container. Answering it changes nothing.</i>")

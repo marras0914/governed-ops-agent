@@ -26,6 +26,9 @@ from .requests import RequestStore, key_for
 # Workflows webhooks live on one of these (the newer *.environment.api.powerplatform.com, the older *.logic.azure.com).
 WEBHOOK_HOSTS = (".logic.azure.com", ".powerplatform.com")
 MAX_TEXT = 4000  # per paragraph; a card must stay under Teams' ~28 KB message limit
+# A request from a replayed sample incident (`triage --fixture`), not a real container: marked so nobody acts on it.
+TEST_TITLE = "Test: "
+TEST_FOOTER = "Test only: a replayed sample incident, not a real container. Answering it changes nothing."
 
 
 class TeamsError(RuntimeError):
@@ -83,9 +86,10 @@ def request_card(r: dict) -> dict:
     t = r["thread"]
     how = (f"Answer with: opsagent approve --thread {t} --decision approve|reject --by NAME\n"
            f"or the API: POST /runs/{t}/approval. The first answer wins.")
-    return card(f"{action} {r['container']}?",
+    test = bool(r.get("test"))
+    return card(f"{TEST_TITLE if test else ''}{action} {r['container']}?",
                 [f"{r['category'].replace('_', ' ')}: {'; '.join(r['evidence'])}", r["explanation"], r["reason"], how],
-                footer="Nothing changes until a person approves.", attention=True)
+                footer=TEST_FOOTER if test else "Nothing changes until a person approves.", attention=not test)
 
 
 class TeamsWebhook:

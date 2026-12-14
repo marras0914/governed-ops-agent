@@ -116,6 +116,17 @@ def test_an_approval_request_says_how_to_answer_and_is_sent_once():
     assert t.ask(REQUEST, store) is False and len(sent) == 1, "asking again for the same run posts nothing"
 
 
+def test_a_request_from_a_replayed_sample_says_it_is_a_test():
+    t, sent = teams()
+    t.ask({**REQUEST, "test": True}, MemoryStore())
+    lines = texts(sent[0])
+    assert lines[0] == "Test: Roll back family-app?"
+    assert lines[-1].startswith("Test only: a replayed sample incident, not a real container.")
+    assert sent[0]["attachments"][0]["content"]["body"][0]["inlines"][0]["color"] == "Default", "not shown as an alert"
+    t.ask(REQUEST, MemoryStore())
+    assert texts(sent[1])[0] == "Roll back family-app?" and not any("Test" in s for s in texts(sent[1]))
+
+
 def test_a_failed_post_is_not_recorded_so_the_next_check_tries_again():
     def down(payload):
         raise TeamsError("the workflow answered 502")
@@ -182,6 +193,22 @@ def test_a_read_only_report_goes_to_teams(monkeypatch):
     runs.notify(result, None, None)
     assert result["notified"] == "reported, read-only (teams)"
     assert texts(sent[0])[0] == "prod3: billing-api (crash loop)"
+
+
+@pytest.mark.parametrize("live", [False, True])
+def test_only_a_replayed_runs_request_is_marked_as_a_test(monkeypatch, live):
+    from types import SimpleNamespace
+
+    from opsagent import runs
+    from opsagent.notify import requests
+
+    t, sent = teams()
+    monkeypatch.setattr(runs, "notifier", lambda: t)
+    monkeypatch.setattr(runs, "dsn", lambda: "unused")
+    monkeypatch.setattr(requests, "PostgresStore", lambda dsn: MemoryStore())
+    graph = SimpleNamespace(get_state=lambda cfg: SimpleNamespace(interrupts=[SimpleNamespace(value=REQUEST)]))
+    runs.notify({"status": "waiting for approval", "live": live}, graph, None)
+    assert texts(sent[0])[0].startswith("Test: ") is (not live)
 
 
 def test_doctor_checks_the_webhook_without_calling_it(monkeypatch):
