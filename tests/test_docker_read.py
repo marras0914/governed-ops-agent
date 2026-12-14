@@ -10,7 +10,7 @@ class FakeContainer:
         "Created": "2026-11-25T17:51:12.123456789Z",
         "RestartCount": 6,
         "State": {"Status": "restarting", "ExitCode": 1, "OOMKilled": False, "Health": {"Status": "unhealthy"}},
-        "Config": {"Image": "family-app:latest"},
+        "Config": {"Image": "your-app:latest"},
     }
 
     def __init__(self):
@@ -39,8 +39,8 @@ class FakeClient:
 
 def test_maps_inspect_and_logs():
     c = FakeContainer()
-    f = DockerReader(FakeClient(c)).inspect("family-app")
-    assert (f.status, f.exit_code, f.restart_count, f.health, f.image) == ("restarting", 1, 6, "unhealthy", "family-app:latest")
+    f = DockerReader(FakeClient(c)).inspect("your-app")
+    assert (f.status, f.exit_code, f.restart_count, f.health, f.image) == ("restarting", 1, 6, "unhealthy", "your-app:latest")
     assert f.created_at == datetime(2026, 11, 25, 17, 51, 12, 123456, tzinfo=UTC)
     assert f.logs[-1].startswith("Error: Cannot find module")
     assert c.calls == [("logs", 50)]

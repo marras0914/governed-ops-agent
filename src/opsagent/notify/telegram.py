@@ -171,8 +171,12 @@ class Telegram:
 
 def request_text(r: dict) -> str:
     e = html.escape
+    from .teams import TEST_FOOTER, TEST_TITLE
+
     action = {"restart": "Restart", "rollback": "Roll back"}.get(r["action"], r["action"])
-    return (f"<b>{e(action)} {e(r['container'])}?</b>\n"
+    test = bool(r.get("test"))
+    return (f"<b>{e(TEST_TITLE) if test else ''}{e(action)} {e(r['container'])}?</b>\n"
             f"{e(r['category'].replace('_', ' '))}: {e('; '.join(r['evidence']))}\n\n"
             f"{e(r['explanation'])}\n\n"
-            f"<i>{e(r['reason'])}</i>")
+            f"<i>{e(r['reason'])}</i>"
+            + (f"\n\n<i>{e(TEST_FOOTER)}</i>" if test else ""))

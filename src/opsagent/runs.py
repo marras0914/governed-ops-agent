@@ -206,6 +206,8 @@ def notify(result: dict, graph, cfg) -> None:
         from .notify.requests import PostgresStore
 
         request = graph.get_state(cfg).interrupts[0].value
+        if not result["live"]:  # a replayed sample: the card says so, so nobody mistakes it for a real incident
+            request = {**request, "test": True}
         result["notified"] = f"sent ({n.name})" if n.ask(request, PostgresStore(dsn())) else f"already sent ({n.name})"
     elif result["live"] and result["host"] and result["proposal"] not in (None, Action.NONE.value) and n is not None:
         # A read-only host: a report, never a request. Sent once per run (only fresh runs reach here).

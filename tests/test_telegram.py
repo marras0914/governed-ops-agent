@@ -3,10 +3,10 @@
 from opsagent.notify.requests import MemoryStore, key_for
 from opsagent.notify.telegram import Telegram, request_text
 
-REQ = {"thread": "triage/family-app/2026-11-25T17:51Z", "container": "family-app", "category": "crash_loop",
+REQ = {"thread": "triage/your-app/2026-11-25T17:51Z", "container": "your-app", "category": "crash_loop",
        "evidence": ["restarting, 6 restarts, last exit code 1", "recreated 4 minutes ago"],
        "explanation": "It can't find /app/money-server.js <probably not copied>.", "action": "rollback",
-       "reason": "It broke right after being recreated; roll back to family-app:previous."}
+       "reason": "It broke right after being recreated; roll back to your-app:previous."}
 ME, STRANGER = 111, 999
 
 
@@ -38,7 +38,7 @@ def test_the_request_message_has_two_buttons_within_telegram_limits():
     buttons = p["reply_markup"]["inline_keyboard"][0]
     assert [b["text"] for b in buttons] == ["Approve", "Reject"]
     assert all(len(b["callback_data"].encode()) <= 64 for b in buttons)
-    assert "<b>Roll back family-app?</b>" in p["text"] and "&lt;probably not copied&gt;" in p["text"], "escaped"
+    assert "<b>Roll back your-app?</b>" in p["text"] and "&lt;probably not copied&gt;" in p["text"], "escaped"
     assert tg.ask(REQ, store) is False and len(api.calls) == 1, "one message per paused run"
 
 
@@ -61,7 +61,7 @@ def test_a_tap_resumes_the_run_once():
 
     def resume(thread, approval):
         resumed.append((thread, approval.decision, approval.by))
-        return "Approved by marco. Would roll back family-app now."
+        return "Approved by marco. Would roll back your-app now."
 
     key = key_for(REQ["thread"])
     assert tg.handle(tap(ME, f"ok|{key}"), store, resume) == f"approve {REQ['thread']}"
@@ -106,4 +106,11 @@ def test_allowed_defaults_to_the_private_chat(monkeypatch):
 
 def test_request_text_reads_well():
     t = request_text(REQ)
-    assert t.startswith("<b>Roll back family-app?</b>\ncrash loop: restarting, 6 restarts")
+    assert t.startswith("<b>Roll back your-app?</b>\ncrash loop: restarting, 6 restarts")
+    assert "Test" not in t
+
+
+def test_a_request_from_a_replayed_sample_says_it_is_a_test():
+    t = request_text({**REQ, "test": True})
+    assert t.startswith("<b>Test: Roll back your-app?</b>")
+    assert t.endswith("<i>Test only: a replayed sample incident, not a real container. Answering it changes nothing.</i>")

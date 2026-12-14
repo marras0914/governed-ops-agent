@@ -15,7 +15,7 @@ URL = ("https://prod-12.westus.logic.azure.com:443/workflows/0a1b2c/triggers/man
        "?api-version=2016-06-01&sp=%2Ftriggers%2Fmanual%2Frun&sv=1.0&sig=SECRETSIG123")
 NEW_URL = ("https://default1a2b.3c.environment.api.powerplatform.com:443/powerautomate/automations/direct/workflows/"
            "abc/triggers/manual/paths/invoke?api-version=1&sig=SECRETSIG456")
-REQUEST = {"thread": "triage/family-app/2026-12-04T10:00Z", "container": "family-app", "category": "deploy_regression",
+REQUEST = {"thread": "triage/your-app/2026-12-04T10:00Z", "container": "your-app", "category": "deploy_regression",
            "evidence": ["ModuleNotFoundError: No module named 'x'", "restarted 4 times"],
            "explanation": "The new image is missing a module. See [details](https://evil.example/x) **now**",
            "action": "rollback", "reason": "The previous image ran for 3 days."}
@@ -82,13 +82,13 @@ def test_a_webhook_url_alone_does_not_switch_telegram_off(monkeypatch):
 
 def test_a_report_is_a_card_with_the_first_line_as_title():
     t, sent = teams()
-    t.report("leo: family-app (crash loop)\n\nIt keeps exiting.\n\nSuggested: restart it.\nRead-only: nothing was changed.")
+    t.report("leo: your-app (crash loop)\n\nIt keeps exiting.\n\nSuggested: restart it.\nRead-only: nothing was changed.")
     (payload,) = sent
     assert payload["type"] == "message"
     att = payload["attachments"][0]
     assert att["contentType"] == "application/vnd.microsoft.card.adaptive"
     assert att["content"]["type"] == "AdaptiveCard" and att["content"]["version"] == "1.4"
-    assert texts(payload) == ["leo: family-app (crash loop)", "It keeps exiting.", "Suggested: restart it.",
+    assert texts(payload) == ["leo: your-app (crash loop)", "It keeps exiting.", "Suggested: restart it.",
                               "Read-only: nothing was changed."]
     assert att["content"]["body"][0]["inlines"][0]["weight"] == "Bolder"
 
@@ -108,12 +108,23 @@ def test_an_approval_request_says_how_to_answer_and_is_sent_once():
     store = MemoryStore()
     assert t.ask(REQUEST, store) is True
     lines = texts(sent[0])
-    assert lines[0] == "Roll back family-app?"
+    assert lines[0] == "Roll back your-app?"
     assert "deploy regression: ModuleNotFoundError: No module named 'x'; restarted 4 times" in lines
     assert f"Answer with: opsagent approve --thread {REQUEST['thread']} --decision approve|reject --by NAME" in lines
     assert f"or the API: POST /runs/{REQUEST['thread']}/approval. The first answer wins." in lines
     assert store.get(key_for(REQUEST["thread"]))["channel"] == "teams"
     assert t.ask(REQUEST, store) is False and len(sent) == 1, "asking again for the same run posts nothing"
+
+
+def test_a_request_from_a_replayed_sample_says_it_is_a_test():
+    t, sent = teams()
+    t.ask({**REQUEST, "test": True}, MemoryStore())
+    lines = texts(sent[0])
+    assert lines[0] == "Test: Roll back your-app?"
+    assert lines[-1].startswith("Test only: a replayed sample incident, not a real container.")
+    assert sent[0]["attachments"][0]["content"]["body"][0]["inlines"][0]["color"] == "Default", "not shown as an alert"
+    t.ask(REQUEST, MemoryStore())
+    assert texts(sent[1])[0] == "Roll back your-app?" and not any("Test" in s for s in texts(sent[1]))
 
 
 def test_a_failed_post_is_not_recorded_so_the_next_check_tries_again():
@@ -182,6 +193,22 @@ def test_a_read_only_report_goes_to_teams(monkeypatch):
     runs.notify(result, None, None)
     assert result["notified"] == "reported, read-only (teams)"
     assert texts(sent[0])[0] == "prod3: billing-api (crash loop)"
+
+
+@pytest.mark.parametrize("live", [False, True])
+def test_only_a_replayed_runs_request_is_marked_as_a_test(monkeypatch, live):
+    from types import SimpleNamespace
+
+    from opsagent import runs
+    from opsagent.notify import requests
+
+    t, sent = teams()
+    monkeypatch.setattr(runs, "notifier", lambda: t)
+    monkeypatch.setattr(runs, "dsn", lambda: "unused")
+    monkeypatch.setattr(requests, "PostgresStore", lambda dsn: MemoryStore())
+    graph = SimpleNamespace(get_state=lambda cfg: SimpleNamespace(interrupts=[SimpleNamespace(value=REQUEST)]))
+    runs.notify({"status": "waiting for approval", "live": live}, graph, None)
+    assert texts(sent[0])[0].startswith("Test: ") is (not live)
 
 
 def test_doctor_checks_the_webhook_without_calling_it(monkeypatch):

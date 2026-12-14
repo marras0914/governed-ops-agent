@@ -53,7 +53,7 @@ def test_a_rollback_pauses_with_everything_the_person_needs():
         snap = g.get_state(cfg)
         assert snap.next == ("approve",)
         req = snap.interrupts[0].value
-        assert req["action"] == "rollback" and req["container"] == "family-app"
+        assert req["action"] == "rollback" and req["container"] == "your-app"
         assert req["explanation"] and req["reason"] and req["evidence"]
 
 
@@ -99,7 +99,7 @@ def cli(*args):
 
 def test_milestone_pause_in_one_process_approve_from_another():
     started = "test-" + uuid.uuid4().hex[:10]
-    thread = f"triage/family-app/{started}"
+    thread = f"triage/your-app/{started}"
     first = cli("triage", "--fixture", str(FIX / "deploy_missing_module.json"), "--no-model", "--started", started)
     assert first.returncode == 0, first.stderr
     waiting = json.loads(first.stdout)
@@ -110,7 +110,7 @@ def test_milestone_pause_in_one_process_approve_from_another():
     out = json.loads(done.stdout)
     assert out["status"] == "done"
     assert out["path"] == ["gather", "classify", "explain", "decide", "approve", "act"]
-    assert out["outcome"].startswith("Approved by marco. Would roll back family-app")
+    assert out["outcome"].startswith("Approved by marco. Would roll back your-app")
 
     again = cli("approve", "--thread", thread, "--decision", "reject", "--by", "someone")
     assert again.returncode == 1 and "isn't waiting" in again.stderr, "an answered run can't be answered twice"
