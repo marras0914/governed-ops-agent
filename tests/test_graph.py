@@ -38,7 +38,7 @@ def test_a_failed_read_stops_in_recover_without_guessing():
 
     told = []
     graph = build_graph(Refusing(), on_recover=lambda s: told.append(s.outcome))
-    out = TriageState.model_validate(graph.invoke(TriageState(incident=Incident(container="family-app"))))
+    out = TriageState.model_validate(graph.invoke(TriageState(incident=Incident(container="your-app"))))
     assert out.path == ["gather", "recover"]
     assert out.diagnosis is None and out.proposal is None, "no classification from facts it doesn't have"
     assert out.outcome.startswith("Stopped while reading the container: get_container: [cordon] blocked by policy.")
@@ -46,10 +46,10 @@ def test_a_failed_read_stops_in_recover_without_guessing():
 
 
 def test_one_thread_per_incident():
-    a = Incident(container="family-app", started="2026-11-25T17:51Z")
-    assert a.thread_id == "triage/family-app/2026-11-25T17:51Z"
-    assert Incident(container="family-app", started="2026-11-25T17:51Z").thread_id == a.thread_id
-    assert Incident(container="family-app", started="2026-11-26T09:00Z").thread_id != a.thread_id
+    a = Incident(container="your-app", started="2026-11-25T17:51Z")
+    assert a.thread_id == "triage/your-app/2026-11-25T17:51Z"
+    assert Incident(container="your-app", started="2026-11-25T17:51Z").thread_id == a.thread_id
+    assert Incident(container="your-app", started="2026-11-26T09:00Z").thread_id != a.thread_id
 
 
 def test_fixtures_cover_every_incident_kind():

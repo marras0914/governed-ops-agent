@@ -51,7 +51,7 @@ def test_every_step_is_checkpointed():
 
 def test_killed_mid_run_resumes_without_redoing_finished_steps():
     started = fresh_start()
-    thread = f"triage/family-app/{started}"
+    thread = f"triage/your-app/{started}"
     died = cli("triage", "--fixture", str(FIX), "--no-model", "--started", started, "--crash-at", "explain")
     assert died.returncode == 9, died.stderr  # killed as 'explain' started: nothing printed, nothing cleaned up
 

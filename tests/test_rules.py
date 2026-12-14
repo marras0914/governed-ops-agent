@@ -42,7 +42,7 @@ def test_recent_change_uses_the_window():
 
 def test_protection_patterns():
     assert is_protected("app-postgres") and is_protected("Redis") and is_protected("hub-db")
-    assert not is_protected("family-app") and not is_protected("kb-web")
+    assert not is_protected("your-app") and not is_protected("kb-web")
 
 
 def dx(**kw):

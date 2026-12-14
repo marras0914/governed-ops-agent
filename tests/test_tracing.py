@@ -31,7 +31,7 @@ def test_identifying_details_are_redacted(text, gone, kept):
 
 
 def test_the_evidence_the_traces_exist_for_survives():
-    for line in ["Error: Cannot find module '/app/money-server.js'", "triage/family-app/2026-11-25T17:51Z",
+    for line in ["Error: Cannot find module '/app/money-server.js'", "triage/your-app/2026-11-25T17:51Z",
                  "restarting, 6 restarts, last exit code 1", "Idempotency key 604bdf38fe4dfe01.",
                  "2026-11-25 17:51:00 worker started", "node:internal/modules/cjs/loader:1228"]:
         assert tracing.redact(line) == line
