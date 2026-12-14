@@ -109,12 +109,17 @@ Done when a fixture run on the work deployment with `OPSAGENT_NOTIFY=teams` puts
 - [x] On the target: docker-socket-proxy pinned by digest, localhost only, `POST=0` (the same as leo). Scripted in
   `scripts/prepare-target.sh` (no sudo; `proxy`, `check`, `undo`). Running on the work target since Dec 7; `check`
   shows reads pass and restart, stop, kill, create, pull and delete get 403.
-- [ ] A dedicated SSH key restricted in `authorized_keys` to forwarding that one port, with no shell, limited to the
-  runner's address: `prepare-target.sh key 'ssh-ed25519 ...' <runner-ip>`. Waits on the runner VM.
-- [ ] On the runner: `.env` with `OPSAGENT_REMOTE_HOST`, `REMOTE_SSH_*`, `COMPOSE_PROFILES=remote`, and the
+- [x] A dedicated SSH key restricted in `authorized_keys` to forwarding that one port, with no shell, limited to the
+  runner's address: `prepare-target.sh key 'ssh-ed25519 ...' <runner-ip>`. In place since Dec 14: a shell and a
+  forward to any other port are refused.
+- [x] On the runner: `.env` with `OPSAGENT_REMOTE_HOST`, `REMOTE_SSH_*`, `COMPOSE_PROFILES=remote`, and the
   target's protected list in `config/policy.json` (its databases, anything holding customer data). On a shared host,
   `watch_images` (e.g. `["yourorg/*"]`) limits the watcher to one team's images; others are never triaged or reported.
-- [ ] `opsagent doctor`, then `docker compose up -d`. Prove a write is refused three ways, as SECURITY.md does for leo.
+  Before Docker's first start on the runner, `/etc/docker/daemon.json` sets `bip` and `default-address-pools` to
+  ranges the office and VPN don't use, so Docker's bridges never shadow a route.
+- [x] `opsagent doctor`, then `docker compose up -d`. Prove a write is refused three ways, as SECURITY.md does for leo.
+  Done Dec 14: the proxy answers changes with 403, the key forwards only that port, and the gateway's server for the
+  host has only the three read tools (restart, rollback and exec are unknown tools).
 - [ ] Run for two weeks. Every report is reviewed, and false alarms become fixtures (with identifying parts removed,
   kept off the public repo if they come from work).
 
