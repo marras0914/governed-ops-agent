@@ -321,17 +321,20 @@ def code_prompt(state: TriageState, ctx: CodeContext) -> str:
 
 
 class CodeHinter:
-    """The code_hint step: (hint, refs) for a run. `model` is the explainer's chain (cloud models get for_cloud()
-    messages); without one, the refs alone. Never raises."""
+    """The code_hint step: (hint, refs) for a run, or (hint, refs, patch) with `propose` on (patches.py: a checked diff
+    for a person to read, never applied). `model` is the explainer's chain (cloud models get for_cloud() messages);
+    without one, the refs alone. Never raises."""
 
-    def __init__(self, sources: Sources, model=None):
-        self.sources, self.model = sources, model
+    def __init__(self, sources: Sources, model=None, propose: bool = False):
+        self.sources, self.model, self.propose = sources, model, propose
         self.last: CodeContext | None = None
+        self.patch_note = ""  # why the last run has no patch
 
-    def __call__(self, state: TriageState) -> tuple[str, list[str]]:
+    def __call__(self, state: TriageState) -> tuple:
         ctx = self.last = self.sources.context(state.facts)
+        self.patch_note = ""
         if not ctx.snippets:
-            return "", []
+            return ("", [], "") if self.propose else ("", [])
         hint = ""
         if self.model is not None:
             try:
@@ -339,12 +342,28 @@ class CodeHinter:
                 hint = (reply.text if hasattr(reply, "text") else str(reply)).strip()
             except Exception:
                 hint = ""
-        return hint, ctx.refs()
+        if not self.propose:
+            return hint, ctx.refs()
+        from .patches import propose
+
+        patch, self.patch_note = propose(self.sources, self.model, state, ctx, hint)
+        return hint, ctx.refs(), patch
 
 
-def code_check(reader, container: str, show: bool = False, hint: bool = False, log=print) -> int:
+def simulated(facts: ContainerFacts, frames_: list[str], error: str = "") -> ContainerFacts:
+    """The container's facts with a made-up stack trace appended (`code-check --frame PATH:LINE`), to try the code
+    steps on a container that isn't failing. Only ever used by code-check, never by a run."""
+    if not frames_:
+        return facts
+    trace = [error or "Error: simulated by opsagent code-check"] + [f"    at {f}" for f in frames_]
+    return facts.model_copy(update={"logs": list(facts.logs) + trace})
+
+
+def code_check(reader, container: str, show: bool = False, hint: bool = False, log=print, propose: bool = False,
+               frame: list[str] | None = None, error: str = "") -> int:
     """`opsagent code-check`: what a run would find for this container's code, step by step. Reads only (the container
-    through the reader, the repository into its mirror). Exits 0 when the repository could be read."""
+    through the reader, the repository into its mirror). `propose` also asks for a patch and checks it (patches.py);
+    nothing is written. Exits 0 when the repository could be read."""
     src = Sources.from_env()
     if src is None:
         log("Code context is off: set SOURCE_GIT_HOSTS (and SOURCE_GIT_TOKEN) in .env.")
@@ -353,6 +372,9 @@ def code_check(reader, container: str, show: bool = False, hint: bool = False, l
     if not facts.exists:
         log(f"{container}: no such container")
         return 1
+    if frame:
+        facts = simulated(facts, frame, error)
+        log(f"simulated   a stack trace at {', '.join(frame)} (not from the container's logs)")
     repo, commit = locate(facts, src.policy)
     how = "image labels" if normalize(facts.source_repo) else "the policy's sources" if repo else ""
     log(f"container   {container} ({facts.status}), image {facts.image}")
@@ -376,16 +398,26 @@ def code_check(reader, container: str, show: bool = False, hint: bool = False, l
     if show:
         for s in ctx.snippets:
             log(f"\n--- {s.path}\n{s.text}")
-    if hint and ctx.snippets:
+    if (hint or propose) and ctx.snippets:
         from .explain import ModelExplainer
 
         state = TriageState(incident=Incident(container=container, reported="code-check"), facts=facts)
-        h, _ = CodeHinter(src, ModelExplainer().model)(state)
+        hinter = CodeHinter(src, ModelExplainer().model, propose=propose)
+        h, *rest = hinter(state)
         log(f"\nhint        {h or '(no model answered)'}")
+        if propose:
+            patch = rest[1] if len(rest) > 1 else ""
+            if patch:
+                log("patch       proposed, checked, NOT applied (nothing was written):\n" + patch)
+            else:
+                log(f"patch       none: {hinter.patch_note or 'no reason given'}")
     return 0
 
 
 def hinter_from_env(model=None, policy: Policy = DEFAULT_POLICY) -> CodeHinter | None:
-    """A CodeHinter when SOURCE_GIT_HOSTS is set, else None (no code context)."""
+    """A CodeHinter when SOURCE_GIT_HOSTS is set, else None (no code context). It proposes patches when
+    OPSAGENT_PROPOSE_PATCHES is on."""
+    from .patches import enabled
+
     src = Sources.from_env(policy)
-    return CodeHinter(src, model) if src else None
+    return CodeHinter(src, model, propose=enabled()) if src else None

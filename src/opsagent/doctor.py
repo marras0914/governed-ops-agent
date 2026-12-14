@@ -170,13 +170,26 @@ def check_sources() -> tuple[str, str]:
                 f"{cached} repositories mirrored in {src.root}/ (`opsagent code-check --container NAME` tries one)")
 
 
+def check_patches() -> tuple[str, str]:
+    """Proposed fixes (patches.py): shown in alerts, never applied."""
+    from .patches import MAX_FILES, MAX_LINES, enabled
+    from .sources import Sources
+
+    if not enabled():
+        return SKIP, "no proposed patches (OPSAGENT_PROPOSE_PATCHES)"
+    if Sources.from_env() is None:
+        return FAIL, "OPSAGENT_PROPOSE_PATCHES is on but code context is off (SOURCE_GIT_HOSTS): no patch can be proposed"
+    return OK, (f"proposed in alerts as a diff, at most {MAX_FILES} files / {MAX_LINES} lines, checked with git apply "
+                "--check; never applied, nothing is written")
+
+
 def doctor(gw_factory: Callable | None = None, log=print) -> int:
     from . import runs
 
     gw = (gw_factory or runs.gateway)()
     checks = [("policy", check_policy), ("database", check_database), ("gateway", lambda: check_gateway(gw)),
               ("remote host", lambda: check_remote(gw)), ("chat channel", check_channel), ("hermes", check_hermes),
-              ("api token", check_api_token), ("cloud logs", check_cloud_logs), ("source code", check_sources)]
+              ("api token", check_api_token), ("cloud logs", check_cloud_logs), ("source code", check_sources), ("patches", check_patches)]
     failed = 0
     for name, fn in checks:
         try:
