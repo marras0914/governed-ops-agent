@@ -5,6 +5,7 @@
 #   api        start, follow and answer runs over HTTP (127.0.0.1:8077, bearer token)
 #   watcher    polls the engine through the gateway every minute and triages containers in trouble
 #   bot        Telegram approvals (exits if the chat channel isn't Telegram)
+#   teamsbot   Teams approvals with buttons, through an Azure Relay (profile teamsbot; docs/teams-bot.md)
 #
 # Settings and secrets come from .env (see .env.example). Ad-hoc commands use the `agent` service (profile cli), the
 # demo app and the live gateway tests use `demo` and `livetest` (profile demo). On a new box, check the setup first:
@@ -73,6 +74,16 @@ services:
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
       TELEGRAM_ALLOWED_USERS: ${TELEGRAM_ALLOWED_USERS:-}
       TEAMS_WEBHOOK_URL: ${TEAMS_WEBHOOK_URL:-}
+      # The Teams bot (OPSAGENT_NOTIFY=teamsbot, profile teamsbot): docs/teams-bot.md. Secrets: .env only.
+      TEAMS_BOT_APP_ID: ${TEAMS_BOT_APP_ID:-}
+      TEAMS_BOT_APP_SECRET: ${TEAMS_BOT_APP_SECRET:-}
+      TEAMS_BOT_TENANT_ID: ${TEAMS_BOT_TENANT_ID:-}
+      TEAMS_BOT_APPROVERS: ${TEAMS_BOT_APPROVERS:-}
+      TEAMS_BOT_MAX_AGE_HOURS: ${TEAMS_BOT_MAX_AGE_HOURS:-}
+      AZURE_RELAY_NAMESPACE: ${AZURE_RELAY_NAMESPACE:-}
+      AZURE_RELAY_PATH: ${AZURE_RELAY_PATH:-}
+      AZURE_RELAY_KEY_NAME: ${AZURE_RELAY_KEY_NAME:-}
+      AZURE_RELAY_KEY: ${AZURE_RELAY_KEY:-}
       # Optional: an "Ask Hermes" button on Telegram reports (src/opsagent/notify/hermes.py)
       HERMES_WEBHOOK_URL: ${HERMES_WEBHOOK_URL:-}
       HERMES_WEBHOOK_SECRET: ${HERMES_WEBHOOK_SECRET:-}
@@ -203,6 +214,19 @@ services:
     container_name: opsagent-bot
     command: ["bot"]
     restart: on-failure
+
+  # The Teams bot (profile "teamsbot", with OPSAGENT_NOTIFY=teamsbot): holds an outbound connection to an Azure Relay
+  # hybrid connection, which is the bot's messaging endpoint, and takes Approve/Reject taps. Nothing listens on this
+  # box. src/opsagent/notify/teamsbot.py and relay.py; the setup is docs/teams-bot.md.
+  teamsbot:
+    <<: *agent
+    profiles: ["teamsbot"]
+    container_name: opsagent-teamsbot
+    command: ["teamsbot"]
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   # Staging helpers, run on demand. They hold the Docker socket to stand up the throwaway demo-app, so they're
   # separate services: the agent services never get the socket and reach the lab only through the gateway.

@@ -3,7 +3,7 @@
 The agent POSTs an Adaptive Card to a Teams workflow ("Post to a channel when a webhook request is received", or the
 chat variant), which puts it in the channel or chat. Outbound only: no app registration, nothing listens. A webhook
 has no buttons that call back, so an approval request says how to answer (the API or `opsagent approve`); taps in
-Teams need a bot, which is phase 4 of docs/PORTING.md.
+Teams need the bot (OPSAGENT_NOTIFY=teamsbot, notify/teamsbot.py), which sends these same cards with buttons.
 
 TEAMS_WEBHOOK_URL is a secret: anyone with it can post to the channel. It's .env only, it's checked to be a Microsoft
 workflow URL (so incident text can't go to a mistyped host), and it never appears in an error, a log or a trace.
@@ -103,16 +103,29 @@ def patch_paragraph(r: dict) -> list[str]:
     return [patch_block(r["patch"])] if r.get("patch") else []
 
 
-def request_card(r: dict) -> dict:
+def request_card(r: dict, buttons: dict | None = None, status: str = "") -> dict:
+    """The approval request. `buttons` (the Teams bot: the data its Approve and Reject buttons carry) adds them, and
+    says so instead of the command line; `status` (an answered request, as the bot redraws it) replaces both."""
     action = {"restart": "Restart", "rollback": "Roll back"}.get(r["action"], r["action"])
     t = r["thread"]
-    how = (f"Answer with: opsagent approve --thread {t} --decision approve|reject --by NAME\n"
-           f"or the API: POST /runs/{t}/approval. The first answer wins.")
+    if status:
+        how = status
+    elif buttons is not None:
+        how = f"Approve or Reject below, or: opsagent approve --thread {t} --decision approve|reject --by NAME. The first answer wins."
+    else:
+        how = (f"Answer with: opsagent approve --thread {t} --decision approve|reject --by NAME\n"
+               f"or the API: POST /runs/{t}/approval. The first answer wins.")
     test = bool(r.get("test"))
-    return card(f"{TEST_TITLE if test else ''}{action} {r['container']}?",
-                [f"{r['category'].replace('_', ' ')}: {'; '.join(r['evidence'])}", r["explanation"], *code_paragraph(r),
-                 *patch_paragraph(r), r["reason"], how],
-                footer=TEST_FOOTER if test else "Nothing changes until a person approves.", attention=not test)
+    msg = card(f"{TEST_TITLE if test else ''}{action} {r['container']}?",
+               [f"{(r['category'] or '').replace('_', ' ')}: {'; '.join(r['evidence'])}", r["explanation"], *code_paragraph(r),
+                *patch_paragraph(r), r["reason"], how],
+               footer=TEST_FOOTER if test else "Nothing changes until a person approves.", attention=not (test or status))
+    if buttons is not None and not status:
+        # Adaptive Card Universal Actions: a tap reaches the bot as an adaptiveCard/action invoke (notify/teamsbot.py)
+        msg["attachments"][0]["content"]["actions"] = [
+            {"type": "Action.Execute", "title": "Approve", "verb": "approve", "data": buttons, "style": "positive"},
+            {"type": "Action.Execute", "title": "Reject", "verb": "reject", "data": buttons, "style": "destructive"}]
+    return msg
 
 
 class TeamsWebhook:

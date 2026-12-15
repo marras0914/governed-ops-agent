@@ -102,6 +102,8 @@ def check_channel() -> tuple[str, str]:
         # A webhook can't be checked without posting to the channel: notify-test does that, on purpose.
         return OK, (f"teams: webhook on {webhook_host(teams.url)} (not called; `opsagent notify-test` posts a card). "
                     "Approvals: the API or `opsagent approve`")
+    if ch == "teamsbot":
+        return OK, "teamsbot: cards with Approve and Reject buttons from the Teams bot (the teams bot line checks it)"
     from .notify.telegram import Telegram
 
     tg = Telegram.from_env()
@@ -114,6 +116,47 @@ def check_channel() -> tuple[str, str]:
     except Exception as e:
         return FAIL, f"the Bot API refused or didn't answer ({type(e).__name__})"
     return OK, f"telegram: @{me.get('username', '?')}, {len(tg.allowed)} approver(s)"
+
+
+def check_teamsbot(bot=None, now=None) -> tuple[str, str]:
+    """The Teams bot (only with OPSAGENT_NOTIFY=teamsbot): its settings (never their values), an app token from Entra,
+    the approvers, the relay's last heartbeat and the conversation it was installed in. Nothing is posted."""
+    from datetime import UTC, datetime
+
+    from .notify import channel, relay
+    from .notify.teamsbot import TeamsBot, approvers_from_env
+
+    try:
+        if channel() != "teamsbot":
+            return SKIP, "no Teams bot (OPSAGENT_NOTIFY=teamsbot)"
+    except ValueError as e:
+        return FAIL, str(e)
+
+    missing = [n for n in ("TEAMS_BOT_APP_ID", "TEAMS_BOT_APP_SECRET", "TEAMS_BOT_TENANT_ID") if not os.environ.get(n, "").strip()]
+    missing += relay.missing_settings()
+    if missing:
+        return FAIL, f"OPSAGENT_NOTIFY=teamsbot but {', '.join(missing)} isn't set"
+    try:
+        bot = bot or TeamsBot.from_env()
+    except ValueError as e:
+        return FAIL, str(e)
+    try:
+        bot.connector.token()
+    except Exception as e:
+        return FAIL, f"couldn't get an app token from Entra ({type(e).__name__}): check TEAMS_BOT_APP_ID/SECRET/TENANT_ID"
+    approvers = approvers_from_env()
+    problems = [] if approvers else ["no approvers (TEAMS_BOT_APPROVERS): taps are all refused"]
+    beat = bot.state.get("relay")
+    age = ((now or datetime.now(UTC)) - beat["updated_at"]).total_seconds() if beat else None
+    if age is None or age > 180:
+        problems.append("the relay listener isn't checking in (is the teamsbot service up? docker compose logs teamsbot)")
+    conv = bot.state.get("conversation")
+    if not conv:
+        problems.append("not installed in a team yet: add the app to the channel")
+    detail = (f"teamsbot: app token ok, {len(approvers)} approver(s), relay "
+              f"{'up' if age is not None and age <= 180 else 'down'}, "
+              f"{'posting to ' + (conv.get('team') or 'its conversation') if conv else 'no conversation'}")
+    return (FAIL, f"{detail}; {'; '.join(problems)}") if problems else (OK, detail)
 
 
 def check_api_token() -> tuple[str, str]:
@@ -188,7 +231,7 @@ def doctor(gw_factory: Callable | None = None, log=print) -> int:
 
     gw = (gw_factory or runs.gateway)()
     checks = [("policy", check_policy), ("database", check_database), ("gateway", lambda: check_gateway(gw)),
-              ("remote host", lambda: check_remote(gw)), ("chat channel", check_channel), ("hermes", check_hermes),
+              ("remote host", lambda: check_remote(gw)), ("chat channel", check_channel), ("teams bot", check_teamsbot), ("hermes", check_hermes),
               ("api token", check_api_token), ("cloud logs", check_cloud_logs), ("source code", check_sources), ("patches", check_patches)]
     failed = 0
     for name, fn in checks:
