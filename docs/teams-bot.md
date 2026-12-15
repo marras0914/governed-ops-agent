@@ -33,6 +33,8 @@ All in the organisation's own tenant and subscription. Names in `<...>` are sugg
    - Namespace `<opsagent-relay>` (Standard tier; about $10 a month for one listener).
    - Hybrid Connections → **+ Hybrid Connection**, name `<opsbot>`, **Requires Client Authorization: off**. Bot Service
      can't sign a relay token, so senders aren't asked for one; the bot checks Microsoft's token on every request instead.
+     This must be off: with it on, the relay takes the request's `Authorization` header as its own credential and strips
+     it, so Microsoft's token would never reach the bot and every message would be refused.
    - On that hybrid connection: Shared access policies → **+ Add**, name `<listen>`, **Listen only**. Its name and
      primary key are `AZURE_RELAY_KEY_NAME` and `AZURE_RELAY_KEY` (the key is a secret: `.env` only).
    - Namespace name → `AZURE_RELAY_NAMESPACE`, hybrid connection name → `AZURE_RELAY_PATH`.

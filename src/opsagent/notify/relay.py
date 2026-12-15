@@ -80,7 +80,10 @@ class Relay:
 
     @property
     def listen_url(self) -> str:
-        return f"wss://{self.host}/$hc/{urllib.parse.quote(self.path)}?sb-hc-action=listen&sb-hc-id={uuid.uuid4()}"
+        """The control-channel URL. Per the Hybrid Connections protocol the listener's token goes in sb-hc-token
+        (a header is only defined for senders), so this URL holds the token: never log it."""
+        return (f"wss://{self.host}/$hc/{urllib.parse.quote(self.path)}?sb-hc-action=listen&sb-hc-id={uuid.uuid4()}"
+                f"&sb-hc-token={urllib.parse.quote(self.token(), safe='')}")
 
     async def connect(self, url: str, headers: dict | None = None):
         if self._connect:
@@ -95,13 +98,13 @@ class Relay:
         while True:
             started = time.monotonic()
             try:
-                ws = await self.connect(self.listen_url, {"ServiceBusAuthorization": self.token()})
+                ws = await self.connect(self.listen_url)
                 self.log(f"relay: listening on {self.host}/{self.path}")
                 await self.session(ws)
                 self.log("relay: the connection closed")
             except asyncio.CancelledError:
                 raise
-            except Exception as e:  # the message never holds the token: it's in a header, not the URL
+            except Exception as e:  # only the type: the exception text could quote the URL, which holds the token
                 self.log(f"relay: {type(e).__name__}; reconnecting in {delay} s")
             if time.monotonic() - started > 60:
                 delay = 1
@@ -119,7 +122,9 @@ class Relay:
                 m = json.loads(msg)
                 if "request" in m:
                     req = m["request"]
-                    if "method" not in req:  # too big for the control channel: it comes over the rendezvous
+                    # Every request carries an address; one too big for the control channel has the rest "left empty"
+                    # (the docs don't say whether an id stays), so no method means: fetch it over the rendezvous.
+                    if "method" not in req:
                         t = asyncio.create_task(self._rendezvous(req["address"]))
                     else:
                         body = await ws.recv() if req.get("body") else b""

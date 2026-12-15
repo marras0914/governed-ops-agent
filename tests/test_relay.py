@@ -141,7 +141,7 @@ def test_a_large_request_comes_over_the_rendezvous():
     assert not ws.sent  # the answer went back on the rendezvous, not the control channel
 
 
-def test_the_listener_connects_with_the_token_in_a_header_not_the_url():
+def test_the_listener_passes_its_token_as_sb_hc_token_as_the_protocol_defines():
     calls = []
 
     async def connect(url, headers):
@@ -155,7 +155,32 @@ def test_the_listener_connects_with_the_token_in_a_header_not_the_url():
         pass
     (url, headers), = calls
     assert url.startswith("wss://ns.servicebus.windows.net/$hc/opsbot?sb-hc-action=listen&sb-hc-id=")
-    assert "sig=" not in url and headers["ServiceBusAuthorization"].startswith("SharedAccessSignature ")
+    query = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+    assert query["sb-hc-token"][0].startswith("SharedAccessSignature sr=") and not headers
+
+
+def test_a_failed_connect_never_logs_the_url_that_holds_the_token():
+    logs, attempts = [], []
+
+    async def connect(url, headers):
+        attempts.append(url)
+        if len(attempts) > 1:
+            raise asyncio.CancelledError
+        raise OSError(f"could not reach {url}")  # an exception whose text quotes the URL
+
+    async def no_sleep(_):
+        return None
+
+    r = relay(lambda *a: (200, b""), logs, connect=connect)
+    real_sleep = asyncio.sleep
+    asyncio.sleep = no_sleep
+    try:
+        asyncio.run(r.run_forever())
+    except asyncio.CancelledError:
+        pass
+    finally:
+        asyncio.sleep = real_sleep
+    assert logs and not any("sig=" in line or "sb-hc-token" in line for line in logs)
 
 
 def test_the_log_never_holds_a_header_a_body_or_the_key():

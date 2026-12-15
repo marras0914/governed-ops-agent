@@ -58,6 +58,10 @@ class AuthError(Exception):
     """A request that isn't from the Bot Connector service for this bot and tenant: answered 401, never acted on."""
 
 
+class EndorsementError(AuthError):
+    """A valid key that isn't endorsed for the activity's channel: answered 403, as the Bot Connector docs ask."""
+
+
 def http_json(method: str, url: str, body: dict | None = None, headers: dict | None = None, form: bool = False,
               timeout: int = 15) -> dict:
     """One HTTPS call. Errors carry only the status or the kind of failure: never a token, a secret or a body."""
@@ -129,7 +133,7 @@ class BotAuth:
         jwk = self.key(kid)
         endorsements = jwk.get("endorsements")
         if endorsements is not None and activity.get("channelId") not in endorsements:
-            raise AuthError("the signing key isn't endorsed for this channel")
+            raise EndorsementError("the signing key isn't endorsed for this channel")
         try:
             claims = jwt.decode(token, jwt.PyJWK(jwk).key, algorithms=["RS256"], audience=self.app_id, issuer=ISSUER,
                                 leeway=SKEW, options={"require": ["exp", "iss", "aud"]})
@@ -334,7 +338,7 @@ class Handler:
             self.auth.check(auth, activity)
         except AuthError as e:
             self.log(f"teamsbot: refused a request ({e})")
-            return 401, b""
+            return (403 if isinstance(e, EndorsementError) else 401), b""
         except TeamsBotError as e:  # Microsoft's keys couldn't be read: refuse, don't guess
             self.log(f"teamsbot: couldn't check a request ({e})")
             return 503, b""

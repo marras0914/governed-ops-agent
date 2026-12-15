@@ -82,6 +82,17 @@ def test_anything_else_is_refused(auth, act):
         BotAuth(APP, TENANT, fetch=fetcher()).check(auth, act)
 
 
+def test_a_key_not_endorsed_for_the_channel_is_its_own_refusal_answered_403():
+    from opsagent.notify.teamsbot import EndorsementError
+    with pytest.raises(EndorsementError):
+        BotAuth(APP, TENANT, fetch=fetcher()).check(f"Bearer {token()}", activity(channelId="webchat"))
+
+
+def test_the_service_url_claim_is_read_as_the_docs_spell_it_too():
+    claims = {"serviceurl": None, "serviceUrl": SERVICE}
+    BotAuth(APP, TENANT, fetch=fetcher()).check(f"Bearer {token(**claims)}", activity())
+
+
 def test_keys_are_cached_and_an_unknown_kid_rereads_them_at_most_every_five_minutes():
     calls, clock = [], [1000.0]
     auth = BotAuth(APP, TENANT, fetch=fetcher(calls=calls), clock=lambda: clock[0])
