@@ -41,7 +41,7 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-    environment:
+    environment: &agent_env
       OPSAGENT_DB: postgresql://${POSTGRES_USER:-opsagent}:${POSTGRES_PASSWORD}@127.0.0.1:5432/${POSTGRES_DB:-opsagent}
       LANGGRAPH_STRICT_MSGPACK: "true"   # checkpoints may only hold the types listed in checkpoint.py
       CORDON_URL: http://127.0.0.1:7777/mcp   # the only way to the lab: through the gateway
@@ -67,6 +67,7 @@ services:
       SOURCE_GIT_HOSTS: ${SOURCE_GIT_HOSTS:-}
       SOURCE_GIT_TOKEN: ${SOURCE_GIT_TOKEN:-}
       OPSAGENT_PROPOSE_PATCHES: ${OPSAGENT_PROPOSE_PATCHES:-}   # 1: a checked diff in alerts with a code hint; never applied
+      OPSAGENT_OPEN_PRS: ${OPSAGENT_OPEN_PRS:-}   # 1: alerts say how to open the patch as a draft PR (the pullrequest service)
       LANGSMITH_API_KEY: ${LANGSMITH_API_KEY:-}
       LANGSMITH_PROJECT: ${LANGSMITH_PROJECT:-}
       LANGSMITH_ENDPOINT: ${LANGSMITH_ENDPOINT:-https://api.smith.langchain.com}
@@ -227,6 +228,19 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+
+  # A proposed patch as a draft pull request, run on demand by the person approving it (src/opsagent/pullrequests.py):
+  #   docker compose run --rm pullrequest open-pr --thread 'triage/...' --by NAME
+  # The only service that gets the write token: the watcher, the bots, the API and the daily card never hold it.
+  pullrequest:
+    <<: *agent
+    profiles: ["cli"]
+    environment:
+      <<: *agent_env
+      OPSAGENT_OPEN_PRS: ${OPSAGENT_OPEN_PRS:-}
+      SOURCE_GIT_WRITE_TOKEN: ${SOURCE_GIT_WRITE_TOKEN:-}
+      OPSAGENT_GIT_AUTHOR_NAME: ${OPSAGENT_GIT_AUTHOR_NAME:-}
+      OPSAGENT_GIT_AUTHOR_EMAIL: ${OPSAGENT_GIT_AUTHOR_EMAIL:-}
 
   # Staging helpers, run on demand. They hold the Docker socket to stand up the throwaway demo-app, so they're
   # separate services: the agent services never get the socket and reach the lab only through the gateway.

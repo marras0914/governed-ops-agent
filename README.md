@@ -147,6 +147,8 @@ Set `SOURCE_GIT_HOSTS` (the only hosts it may contact, e.g. `github.com`) and `S
 
 With `OPSAGENT_PROPOSE_PATCHES=1` an alert with a code hint can also carry a proposed fix: a small unified diff (at most 3 files and 50 lines, only the files read, never build, dependency or config files) that applied cleanly to the image's commit in a scratch folder. It is shown, never applied, and nothing is written to the repository. `opsagent patch --thread THREAD` prints a run's patch; `code-check --container NAME --propose` tries it, and `--frame src/file.js:42 --error "TypeError: ..."` simulates a stack trace on a container that isn't failing.
 
+With `OPSAGENT_OPEN_PRS=1` as well, a person who has read a patch can open it as a **draft** pull request: `docker compose run --rm pullrequest open-pr --thread THREAD --by NAME`. Running that is the approval. It checks the patch again, commits it on top of the image's commit, pushes a branch under `opsagent/` and opens a draft into the default branch; it never merges. Azure DevOps repositories only, for now. It uses a separate token, `SOURCE_GIT_WRITE_TOKEN`, that only the on-demand `pullrequest` service gets; give it to a service account that the repository lets push only under `opsagent/` (docs/SECURITY.md). The alert says the exact command when this is on.
+
 Without Docker, for the code and the tests (Python 3.12+):
 
 ```

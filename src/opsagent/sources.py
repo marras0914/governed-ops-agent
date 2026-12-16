@@ -9,7 +9,8 @@ around each frame to a model that says where the problem most likely is. The res
 Read-only by construction:
 - Only https repositories on a host listed in SOURCE_GIT_HOSTS (e.g. github.com) are ever contacted.
 - Each repository is a bare, partial mirror under SOURCE_DIR (default ./sources, gitignored): `clone --bare
-  --filter=blob:none`, then `fetch`. Nothing is checked out, built or run, and nothing is ever pushed.
+  --filter=blob:none`, then `fetch`. Nothing is checked out, built or run, and nothing is pushed from here: the only
+  push is pullrequests.py's, after a person's go-ahead, with its own token.
 - The token (SOURCE_GIT_TOKEN, a read-only PAT; .env only) goes to git as an http.extraHeader through the
   environment: never on a command line, in the mirror's config, in an error or in a log.
 - Every git call has a time limit, and every failure only means no hint: triage carries on without one.
@@ -159,6 +160,7 @@ class Sources:
         env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "", "GCM_INTERACTIVE": "never",
                "GIT_ALLOW_PROTOCOL": "https", "GIT_CONFIG_NOSYSTEM": "1"}
         env.pop("SOURCE_GIT_TOKEN", None)
+        env.pop("SOURCE_GIT_WRITE_TOKEN", None)
         pairs = [("credential.helper", ""), ("core.hooksPath", os.devnull)]
         if self._token:
             basic = base64.b64encode(f"opsagent:{self._token}".encode()).decode()
@@ -168,10 +170,10 @@ class Sources:
             env[f"GIT_CONFIG_KEY_{i}"], env[f"GIT_CONFIG_VALUE_{i}"] = k, v
         return env
 
-    def git(self, *args: str, cwd: Path | None = None, timeout: int = READ_TIMEOUT) -> str:
+    def git(self, *args: str, cwd: Path | None = None, timeout: int = READ_TIMEOUT, env: dict | None = None) -> str:
         try:
-            r = subprocess.run(["git", *args], cwd=cwd, env=self._env(), capture_output=True, timeout=timeout,
-                               stdin=subprocess.DEVNULL)
+            r = subprocess.run(["git", *args], cwd=cwd, env={**self._env(), **(env or {})}, capture_output=True,
+                               timeout=timeout, stdin=subprocess.DEVNULL)
         except FileNotFoundError:
             raise SourceError("git isn't installed") from None
         except subprocess.TimeoutExpired:

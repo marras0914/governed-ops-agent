@@ -74,6 +74,11 @@ def code_lines(result: dict) -> str:
         from .patches import patch_block
 
         text += "\n\n" + patch_block(result["patch"])
+        from .pullrequests import enabled
+
+        if enabled() and result.get("live") and result.get("thread"):
+            text += (f"\nTo open it as a draft pull request: docker compose run --rm pullrequest open-pr "
+                     f"--thread '{result['thread']}' --by YOUR-NAME")
     return text
 
 
@@ -256,6 +261,13 @@ def _report(n, text: str, thread: str) -> None:
         n.report(text, thread=thread, store=PostgresStore(dsn()))
     else:
         n.report(text)
+
+
+def load_state(thread: str) -> TriageState | None:
+    """A saved run's whole state (facts included), or None. For opening its patch as a pull request."""
+    with postgres_saver(dsn()) as cp:
+        snap = build_graph(NoReader(), checkpointer=cp).get_state(config(thread))
+        return TriageState.model_validate(snap.values) if snap.values else None
 
 
 def lookup(thread: str) -> dict | None:
