@@ -32,8 +32,10 @@ class MemoryStore:
         return self.rows.get(key)
 
     def add(self, key, thread, chat_id, message_id, channel="telegram"):
+        from datetime import UTC, datetime
+
         self.rows.setdefault(key, {"thread": thread, "chat_id": str(chat_id), "message_id": str(message_id),
-                                   "channel": channel, "status": "waiting"})
+                                   "channel": channel, "status": "waiting", "created_at": datetime.now(UTC)})
 
     def close(self, key, status):
         row = self.rows.get(key)
@@ -68,9 +70,9 @@ class PostgresStore:
                 self.conn.execute(f"ALTER TABLE opsagent_approval_requests ALTER COLUMN {col} TYPE text USING {col}::text")
 
     def get(self, key):
-        r = self.conn.execute("SELECT thread, chat_id, message_id, channel, status FROM opsagent_approval_requests "
+        r = self.conn.execute("SELECT thread, chat_id, message_id, channel, status, created_at FROM opsagent_approval_requests "
                               "WHERE key = %s", (key,)).fetchone()
-        return dict(zip(("thread", "chat_id", "message_id", "channel", "status"), r)) if r else None
+        return dict(zip(("thread", "chat_id", "message_id", "channel", "status", "created_at"), r)) if r else None
 
     def add(self, key, thread, chat_id, message_id, channel="telegram"):
         self.conn.execute("INSERT INTO opsagent_approval_requests (key, thread, chat_id, message_id, channel) "

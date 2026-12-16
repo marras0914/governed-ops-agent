@@ -65,6 +65,35 @@ def print_json(d: dict) -> None:
     print()
 
 
+def run_teamsbot() -> int:
+    """The Teams bot: the relay listener, handing each request to the bot handler (notify/teamsbot.py, relay.py)."""
+    import asyncio
+    import os
+
+    from .notify.relay import Relay
+    from .notify.requests import PostgresStore
+    from .notify.teamsbot import DEFAULT_MAX_AGE_HOURS, BotAuth, Handler, PostgresBotState, TeamsBot, approvers_from_env
+
+    log = lambda m: print(m, flush=True)  # noqa: E731
+    try:
+        bot = TeamsBot.from_env()
+        approvers = approvers_from_env()
+        handler = Handler(bot, BotAuth(os.environ["TEAMS_BOT_APP_ID"].strip(), os.environ["TEAMS_BOT_TENANT_ID"].strip()),
+                          PostgresStore(dsn()), runs.begin_answer, runs.lookup, approvers,
+                          float(os.environ.get("TEAMS_BOT_MAX_AGE_HOURS") or DEFAULT_MAX_AGE_HOURS),
+                          relay_path=os.environ.get("AZURE_RELAY_PATH", ""), log=log)
+        beat = PostgresBotState(dsn())
+        relay = Relay.from_env(handler.http, log=log,
+                               heartbeat=lambda: beat.put("relay", {"at": datetime.now(UTC).isoformat()}))
+    except ValueError as e:
+        print(f"opsagent teamsbot: {e}", file=sys.stderr)
+        return 2
+    log(f"opsagent teamsbot: {len(approvers)} approver(s); taps older than "
+        f"{os.environ.get('TEAMS_BOT_MAX_AGE_HOURS') or DEFAULT_MAX_AGE_HOURS} h are refused")
+    asyncio.run(relay.run_forever())
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="opsagent")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -91,6 +120,8 @@ def main(argv: list[str] | None = None) -> int:
     h = sub.add_parser("history", help="list a run's checkpoints, newest first")
     h.add_argument("--thread", required=True)
     sub.add_parser("bot", help="run the Telegram bot that takes approvals (needs TELEGRAM_* and OPSAGENT_DB)")
+    sub.add_parser("teamsbot", help="run the Teams bot: hold the Azure Relay listener and take button taps "
+                                    "(OPSAGENT_NOTIFY=teamsbot, TEAMS_BOT_*, AZURE_RELAY_*)")
     w = sub.add_parser("watch", help="poll the engine through the gateway and triage containers in trouble")
     w.add_argument("--every", type=int, default=60, help="seconds between checks")
     w.add_argument("--once", action="store_true", help="check once and exit")
@@ -118,7 +149,7 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     tracing.disable_automatic_tracing()
 
-    needs_db = a.cmd in ("approve", "history", "bot", "resume", "watch", "patch")
+    needs_db = a.cmd in ("approve", "history", "bot", "teamsbot", "resume", "watch", "patch")
     if needs_db and not dsn():
         print(f"Set OPSAGENT_DB to use '{a.cmd}'.", file=sys.stderr)
         return 2
@@ -161,6 +192,14 @@ def main(argv: list[str] | None = None) -> int:
         tg.run(PostgresStore(dsn()), lambda thread, ap_: runs.answer(thread, ap_)["outcome"], log=lambda m: print(m, flush=True),
                lookup=runs.lookup)
         return 0
+
+    if a.cmd == "teamsbot":
+        from .notify import channel
+
+        if (ch := channel()) != "teamsbot":
+            print(f"The chat channel is {ch!r} (OPSAGENT_NOTIFY): the Teams bot has nothing to do.")
+            return 0
+        return run_teamsbot()
 
     if a.cmd == "watch":
         from .tools.gateway import remote_host

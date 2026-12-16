@@ -2,6 +2,7 @@
 
 import os
 import uuid
+from datetime import datetime
 
 import pytest
 
@@ -50,8 +51,9 @@ def test_telegram_reports_are_plain_messages_to_the_chat():
 def test_the_store_keeps_ids_as_text_and_the_channel():
     store = MemoryStore()
     store.add("k", "triage/x/1", 555, 42, channel="telegram")
-    assert store.get("k") == {"thread": "triage/x/1", "chat_id": "555", "message_id": "42", "channel": "telegram",
-                              "status": "waiting"}
+    row = store.get("k")
+    assert row.pop("created_at") is not None  # the Teams bot refuses taps on old requests
+    assert row == {"thread": "triage/x/1", "chat_id": "555", "message_id": "42", "channel": "telegram", "status": "waiting"}
 
 
 def test_a_tap_on_a_request_with_angle_brackets_still_edits_cleanly():
@@ -88,8 +90,10 @@ def test_an_old_table_with_bigint_ids_is_migrated_in_place():
                       "VALUES ('old', 'triage/old/1', 555, 42)")
             sep = "&" if "?" in dsn else "?"
             store = PostgresStore(f"{dsn}{sep}options=-csearch_path%3D{schema}")
-            assert store.get("old") == {"thread": "triage/old/1", "chat_id": "555", "message_id": "42",
-                                        "channel": "telegram", "status": "waiting"}
+            old = store.get("old")
+            assert isinstance(old.pop("created_at"), datetime)  # kept through the migration: old requests can expire
+            assert old == {"thread": "triage/old/1", "chat_id": "555", "message_id": "42",
+                           "channel": "telegram", "status": "waiting"}
             store.add("new", "triage/new/1", "19:abc@thread.v2", "1712345678901", channel="teams")
             assert store.get("new")["chat_id"] == "19:abc@thread.v2"
             PostgresStore(f"{dsn}{sep}options=-csearch_path%3D{schema}")  # a second start changes nothing

@@ -1,0 +1,35 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/teams/v1.17/MicrosoftTeams.schema.json",
+  "manifestVersion": "1.17",
+  "version": "1.0.0",
+  "id": "{{TEAMS_BOT_APP_ID}}",
+  "developer": {
+    "name": "{{ORGANISATION}}",
+    "websiteUrl": "https://{{ORGANISATION_DOMAIN}}",
+    "privacyUrl": "https://{{ORGANISATION_DOMAIN}}/privacy",
+    "termsOfUseUrl": "https://{{ORGANISATION_DOMAIN}}/terms"
+  },
+  "name": {
+    "short": "Ops agent",
+    "full": "Ops agent approvals"
+  },
+  "description": {
+    "short": "Reports and approval requests from the ops agent.",
+    "full": "Posts the ops agent's reports and approval requests. Approve or Reject on a request answers it; only the people on the agent's approver list can answer. The bot never acts on messages."
+  },
+  "icons": {
+    "color": "color.png",
+    "outline": "outline.png"
+  },
+  "accentColor": "#1F3A5F",
+  "bots": [
+    {
+      "botId": "{{TEAMS_BOT_APP_ID}}",
+      "scopes": ["team"],
+      "supportsFiles": false,
+      "isNotificationOnly": false
+    }
+  ],
+  "permissions": ["identity"],
+  "validDomains": []
+}

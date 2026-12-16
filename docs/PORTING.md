@@ -127,12 +127,14 @@ Done when the target's incidents reach Teams and nothing can change the target.
 
 ### Phase 4: Approve/Reject in Teams (about 3 days, plus IT time; only if writes are wanted)
 
-- [ ] Entra app registration and Azure Bot resource (tenant admin). Teams app manifest installed for the approvers.
-- [ ] `opsagent teams-bot`: a small HTTP service. It validates the Bot Framework JWT, accepts `Action.Execute` taps
-  only from `TEAMS_ALLOWED_USERS` (Entra object ids), claims the answer, resumes the run, and replaces the card
-  with the outcome. Its endpoint is published only through the approved ingress.
-- [ ] The same tests `test_telegram.py` has: a stranger's tap is refused, a double tap resumes once, an answer
-  already given elsewhere shows "already answered", an unknown request is rejected.
+- [ ] Entra app registration, Azure Bot resource and Azure Relay (tenant admin). Teams app manifest installed for
+  the approvers. The checklist is [teams-bot.md](teams-bot.md).
+- [x] `opsagent teamsbot` (OPSAGENT_NOTIFY=teamsbot, profile `teamsbot`): validates the Bot Framework JWT, accepts
+  `Action.Execute` taps only from `TEAMS_BOT_APPROVERS` (Entra object ids), claims the answer, resumes the run, and
+  replaces the card with the outcome. The ingress is an Azure Relay hybrid connection the box connects out to.
+- [x] The same tests `test_telegram.py` has: a stranger's tap is refused, a double tap resumes once, an answer
+  already given elsewhere shows "already answered", an unknown request is rejected (`tests/test_teamsbot.py`,
+  `tests/test_relay.py`).
 
 ### Phase 5: writes on the target (later, separate sign-off)
 

@@ -6,6 +6,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends git ca-certific
 WORKDIR /app
 COPY pyproject.toml README.md ./
 COPY src ./src
-RUN pip install --no-cache-dir -e ".[postgres,api,cloud,dev,evals]"
+RUN pip install --no-cache-dir -e ".[postgres,api,cloud,dev,evals,teamsbot]"
 COPY tests ./tests
 ENTRYPOINT ["python", "-m", "opsagent"]
