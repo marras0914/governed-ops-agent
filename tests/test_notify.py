@@ -2,6 +2,7 @@
 
 import os
 import uuid
+from datetime import datetime
 
 import pytest
 
@@ -89,8 +90,10 @@ def test_an_old_table_with_bigint_ids_is_migrated_in_place():
                       "VALUES ('old', 'triage/old/1', 555, 42)")
             sep = "&" if "?" in dsn else "?"
             store = PostgresStore(f"{dsn}{sep}options=-csearch_path%3D{schema}")
-            assert store.get("old") == {"thread": "triage/old/1", "chat_id": "555", "message_id": "42",
-                                        "channel": "telegram", "status": "waiting"}
+            old = store.get("old")
+            assert isinstance(old.pop("created_at"), datetime)  # kept through the migration: old requests can expire
+            assert old == {"thread": "triage/old/1", "chat_id": "555", "message_id": "42",
+                           "channel": "telegram", "status": "waiting"}
             store.add("new", "triage/new/1", "19:abc@thread.v2", "1712345678901", channel="teams")
             assert store.get("new")["chat_id"] == "19:abc@thread.v2"
             PostgresStore(f"{dsn}{sep}options=-csearch_path%3D{schema}")  # a second start changes nothing
