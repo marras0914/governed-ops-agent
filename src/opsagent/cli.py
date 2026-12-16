@@ -1,7 +1,8 @@
 """`opsagent`: triage a container, answer a paused run, resume one that was cut off, list a run's checkpoints, run the
 Telegram bot, watch the engine for trouble, serve the API, check a box's setup (doctor), post a daily status card
 (daily), send a test message to the chat channel (notify-test), check that a container's code can be read
-(code-check), or print a run's proposed patch (patch). The run logic lives in runs.py; this is the shell.
+(code-check), print a run's proposed patch (patch), or open it as a draft pull request (open-pr). The run logic
+lives in runs.py; this is the shell.
 
 With OPSAGENT_DB set, every step is checkpointed in Postgres under the incident's thread
 (`triage/<container>/<started>`). A proposed restart or rollback pauses the run for a person: the chat channel
@@ -143,13 +144,17 @@ def main(argv: list[str] | None = None) -> int:
     cc.add_argument("--error", default="", help="the error line for the simulated trace")
     pt = sub.add_parser("patch", help="print a run's proposed patch (OPSAGENT_PROPOSE_PATCHES); it was never applied")
     pt.add_argument("--thread", required=True)
+    op = sub.add_parser("open-pr", help="open a run's proposed patch as a draft pull request; running it is the "
+                                        "approval, nothing is merged (OPSAGENT_OPEN_PRS, the pullrequest service)")
+    op.add_argument("--thread", required=True)
+    op.add_argument("--by", required=True, help="who is approving it")
     s = sub.add_parser("api", help="serve the HTTP API (needs OPSAGENT_API_TOKEN)")
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=8077)
     a = ap.parse_args(argv)
     tracing.disable_automatic_tracing()
 
-    needs_db = a.cmd in ("approve", "history", "bot", "teamsbot", "resume", "watch", "patch")
+    needs_db = a.cmd in ("approve", "history", "bot", "teamsbot", "resume", "watch", "patch", "open-pr")
     if needs_db and not dsn():
         print(f"Set OPSAGENT_DB to use '{a.cmd}'.", file=sys.stderr)
         return 2
@@ -244,6 +249,11 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         print(s["patch"], end="")
         return 0
+
+    if a.cmd == "open-pr":
+        from .pullrequests import open_pr_cli
+
+        return open_pr_cli(a.thread, a.by)
 
     if a.cmd == "api":
         from .api import serve

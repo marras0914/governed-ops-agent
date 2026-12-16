@@ -226,13 +226,29 @@ def check_patches() -> tuple[str, str]:
                 "--check; never applied, nothing is written")
 
 
+def check_pull_requests() -> tuple[str, str]:
+    """Draft pull requests (pullrequests.py). The write token only reaches the pullrequest service, so from any other
+    service it's expected to be missing: this says where it's looked for, and never calls the repository."""
+    from .patches import enabled as patches_on
+    from .pullrequests import enabled
+
+    if not enabled():
+        return SKIP, "no draft pull requests (OPSAGENT_OPEN_PRS)"
+    if not patches_on():
+        return FAIL, "OPSAGENT_OPEN_PRS is on but OPSAGENT_PROPOSE_PATCHES is off: there's no patch to open"
+    has = bool(os.environ.get("SOURCE_GIT_WRITE_TOKEN"))
+    return OK, ("on: `docker compose run --rm pullrequest open-pr --thread ... --by NAME` opens a draft, never merges; "
+                f"write token {'set here' if has else 'not in this service (only the pullrequest service gets it)'}")
+
+
 def doctor(gw_factory: Callable | None = None, log=print) -> int:
     from . import runs
 
     gw = (gw_factory or runs.gateway)()
     checks = [("policy", check_policy), ("database", check_database), ("gateway", lambda: check_gateway(gw)),
               ("remote host", lambda: check_remote(gw)), ("chat channel", check_channel), ("teams bot", check_teamsbot), ("hermes", check_hermes),
-              ("api token", check_api_token), ("cloud logs", check_cloud_logs), ("source code", check_sources), ("patches", check_patches)]
+              ("api token", check_api_token), ("cloud logs", check_cloud_logs), ("source code", check_sources), ("patches", check_patches),
+              ("pull requests", check_pull_requests)]
     failed = 0
     for name, fn in checks:
         try:
