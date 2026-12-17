@@ -107,7 +107,7 @@ def classify(facts: ContainerFacts, policy: Policy = DEFAULT_POLICY, now: dateti
 
     if not facts.exists:
         cat = Category.MISSING
-        ev.insert(0, "no container by that name")
+        ev.insert(0, f"not running: {facts.health_detail}" if facts.health_detail else "no container by that name")
     elif facts.oom_killed or facts.exit_code == 137 or "memory" in sigs:
         cat = Category.OUT_OF_MEMORY
         ev.insert(0, "killed for using too much memory" if facts.oom_killed or facts.exit_code == 137 else "logs mention running out of memory")
@@ -116,7 +116,7 @@ def classify(facts: ContainerFacts, policy: Policy = DEFAULT_POLICY, now: dateti
         ev.insert(0, f"restarting, {facts.restart_count} restarts, last exit code {facts.exit_code}")
     elif facts.health == "unhealthy":
         cat = Category.UNHEALTHY
-        ev.insert(0, "health check failing")
+        ev.insert(0, f"unhealthy: {facts.health_detail}" if facts.health_detail else "health check failing")
     elif facts.status in ("exited", "dead") and facts.exit_code not in (0, None):
         cat = Category.EXITED_ERROR
         signal = STOPPED_BY_SIGNAL.get(facts.exit_code)

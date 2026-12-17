@@ -44,6 +44,36 @@ const remoteServers = remote ? [{
   tools: Object.fromEntries(readTools.map((t) => [t, 'allow'])),
 }] : [];
 
+// A third, named by OPSAGENT_PM2_HOST (e.g. jobs), is a host that runs its apps with pm2, read-only: pm2-ops has only
+// the three read tools (<host>_*) and reaches the host over SSH with a key the host pins to one read script
+// (deploy/pm2/opsagent-pm2-read.js). docs/pm2-hosts.md. Without OPSAGENT_PM2_HOST there is no third server.
+const pm2 = (process.env.OPSAGENT_PM2_HOST || '').trim();
+if (pm2 && !/^[a-z][a-z0-9]{0,15}$/.test(pm2)) {
+  throw new Error(`OPSAGENT_PM2_HOST=${JSON.stringify(pm2)}: use 1 to 16 lowercase letters and digits, starting with a letter`);
+}
+if (pm2 && pm2 === remote) {
+  throw new Error('OPSAGENT_PM2_HOST and OPSAGENT_REMOTE_HOST must be different names');
+}
+const pm2Tools = ['list_containers', 'get_container', 'get_logs'].map((t) => `${pm2}_${t}`);
+const pm2Servers = pm2 ? [{
+  name: pm2,
+  transport: 'stdio',
+  command: 'python',
+  args: ['-m', 'opsagent.mcp_server.pm2_ops', '--prefix', `${pm2}_`],
+  env: {
+    PATH: env.PATH,
+    HOME: env.HOME,
+    PM2_SSH_USER: process.env.PM2_SSH_USER || '',
+    PM2_SSH_HOST: process.env.PM2_SSH_HOST || '',
+    PM2_SSH_KEY: '/keys/pm2/key',
+    PM2_SSH_KNOWN_HOSTS: '/keys/pm2/known_hosts',
+  },
+  policy: 'block',
+  knownTools: pm2Tools,
+  onUnknownTool: 'block',
+  tools: Object.fromEntries(pm2Tools.map((t) => [t, 'allow'])),
+}] : [];
+
 export default {
   agentId: 'governed-ops-agent',
   servers: [
@@ -65,6 +95,7 @@ export default {
       },
     },
     ...remoteServers,
+    ...pm2Servers,
   ],
   callGraph: writes.flatMap((from) => writes.map((to) => ({
     from, to, action: 'block', reason: 'Read the container again before another write.',

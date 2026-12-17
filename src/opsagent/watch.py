@@ -10,7 +10,8 @@ is one incident, however long it crash-loops); one that went bad long after it s
 checkpointed, so polling again only shows the saved run; the person is told once (runs.notify).
 
 `--host leo` watches a read-only host through its own read tools (leo_list_containers...): its incidents are
-diagnosed and reported, never acted on (docs/SECURITY.md).
+diagnosed and reported, never acted on (docs/SECURITY.md). `--remote` is the host in OPSAGENT_REMOTE_HOST, `--pm2` the
+pm2 host in OPSAGENT_PM2_HOST, whose apps the gateway shows as containers (mcp_server/pm2_ops.py).
 """
 
 from __future__ import annotations
@@ -52,6 +53,11 @@ def in_trouble(c: dict, now: datetime | None = None, replaced: set[str] = frozen
     return not (finished and now and now - finished > RECENT_EXIT)
 
 
+def watched(c: dict, policy: Policy = DEFAULT_POLICY) -> bool:
+    """Policy.watch_images picks Docker images; a pm2 host's apps are all watched (the host decides what pm2 runs)."""
+    return c.get("kind") == "pm2" or is_watched(c.get("image", ""), policy)
+
+
 def started_for(created: datetime | str | None, now: datetime) -> str:
     """The incident key for a live container: its creation time if it was recreated within the last day, else the
     day. The watcher, the API and the CLI all use this, so one breakage is one run whoever notices it first."""
@@ -84,7 +90,7 @@ def check(gw, explain_factory=ModelExplainer, now: datetime | None = None, log=p
     replaced = replaced_services(containers)
     out = []
     for c in containers:
-        if not is_watched(c.get("image", ""), policy) or not in_trouble(c, now, replaced):
+        if not watched(c, policy) or not in_trouble(c, now, replaced):
             continue
         created = gw.call(f"{tool_prefix(host)}get_container", {"name": c["name"]}).get("created_at")
         incident = incident_for(c, created, now, host)
@@ -104,7 +110,7 @@ def watch(every: int = 60, once: bool = False, host: str = "", log=lambda m: pri
         log("watch: set CORDON_URL; the watcher only reaches containers through the gateway.")
         return 2
     log(f"watch: checking {host or 'the local engine'} every {every} s" + (" (read-only)" if host else "")
-        + (f", images {', '.join(DEFAULT_POLICY.watch_images)} only" if DEFAULT_POLICY.watch_images else ""))
+        + (f", images {', '.join(DEFAULT_POLICY.watch_images)} only (pm2 apps: all)" if DEFAULT_POLICY.watch_images else ""))
     while True:
         try:
             check(gw, log=log, host=host)
