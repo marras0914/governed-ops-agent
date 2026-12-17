@@ -48,7 +48,9 @@ All in the organisation's own tenant and subscription. Names in `<...>` are sugg
 
 4. **Teams app** (from [teams-bot/](teams-bot/))
    - In `manifest.json`, replace `{{TEAMS_BOT_APP_ID}}` (both places) with the app id, and the `{{ORGANISATION...}}`
-     placeholders. `color.png` and `outline.png` are simple placeholder icons; swap them if you like.
+     placeholders. `color.png` and `outline.png` are simple placeholder icons; swap them if you like. The manifest
+     is version 1.25 with `"supportsChannelFeatures": "tier1"`: the Teams admin center now refuses custom apps that
+     don't opt in to shared and private channel support. Raise `version` for each new upload of the same app.
    - Zip the three files (at the top of the zip, no folder) and upload it in the **Teams admin center** → Teams apps →
      Manage apps → Upload new app. Allow it for the people who answer approvals.
    - Add the app to the team, and pick the channel where requests should go. Installing it is what tells the bot
