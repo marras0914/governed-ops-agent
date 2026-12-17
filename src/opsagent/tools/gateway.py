@@ -18,6 +18,9 @@ import httpx
 from ..state import ContainerFacts
 
 READ_TIMEOUT = 20  # seconds
+# A pm2 host's reads go over SSH and run pm2 and, on Windows, a scheduled-task query there: about 10 s, more when the
+# host is busy. Longer than pm2-ops' own SSH limit (SSH_TIMEOUT, 40 s), so its error arrives rather than a bare timeout.
+PM2_READ_TIMEOUT = 60
 WRITE_TIMEOUT = 90  # a stop alone can take Docker's full stop timeout; a rollback also removes and starts a container
 WRITE_TOOLS = {"restart_container", "rollback_container"}
 
@@ -49,7 +52,9 @@ class Gateway:
 
     def call(self, tool: str, args: dict, timeout: float | None = None):
         if timeout is None:
-            timeout = WRITE_TIMEOUT if tool in WRITE_TOOLS else READ_TIMEOUT
+            pm2 = os.environ.get("OPSAGENT_PM2_HOST", "").strip()
+            timeout = (WRITE_TIMEOUT if tool in WRITE_TOOLS else PM2_READ_TIMEOUT if pm2 and tool.startswith(f"{pm2}_")
+                       else READ_TIMEOUT)
         try:
             return asyncio.run(asyncio.wait_for(self._call(tool, args, timeout), timeout + 5))
         except Exception as group:  # connection refused, bad token, gateway down: all the same to the graph

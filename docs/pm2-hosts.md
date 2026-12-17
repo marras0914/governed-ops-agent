@@ -89,16 +89,20 @@ Then in `.env` on the agent box:
 
 ```
 OPSAGENT_PM2_HOST=jobs            # a short name: its tools' prefix and part of its runs' threads
-PM2_SSH_USER=DOMAIN\account       # the account that runs pm2
+PM2_SSH_USER=account@example.com  # the account that runs pm2
 PM2_SSH_HOST=host.example.com
 COMPOSE_PROFILES=...,pm2          # add pm2 to what's there
 ```
 
+A Windows domain account goes as `account@domain`, not `DOMAIN\account`: Linux's ssh refuses a backslash in a user
+name given on its command line, and Windows' sshd takes either form.
+
 `docker compose build gateway && docker compose up -d`, then `docker compose run --rm agent doctor`: the `pm2 host`
 line should say how many apps it sees, read-only.
 
-To check the pin from the agent box: `ssh -i keys/pm2/key -l 'DOMAIN\account' HOST list` prints the JSON, and
-`ssh -i keys/pm2/key -l 'DOMAIN\account' HOST whoami` is refused.
+To check the pin from the agent box: `ssh -n -i keys/pm2/key -l account@example.com HOST list` prints the JSON, and
+`... HOST whoami` is refused. A pm2 host's reads take about 10 seconds (pm2 and a scheduled-task query run on the host
+each time); the agent allows them a minute.
 
 ## Undo
 

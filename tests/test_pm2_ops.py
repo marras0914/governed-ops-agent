@@ -197,6 +197,25 @@ def test_the_pm2_host_needs_its_own_name(monkeypatch):
         pm2_host()
 
 
+def test_a_pm2_hosts_reads_get_a_longer_time_limit(monkeypatch):
+    from opsagent.tools import gateway
+
+    seen = []
+
+    async def fake_call(self, tool, args, timeout):
+        seen.append((tool, timeout))
+        return []
+
+    monkeypatch.setattr(gateway.Gateway, "_call", fake_call)
+    monkeypatch.setenv("OPSAGENT_PM2_HOST", "jobs")
+    gw = gateway.Gateway("http://127.0.0.1:1/mcp", "t")
+    for tool in ("jobs_list_containers", "prod3_list_containers", "list_containers", "restart_container"):
+        gw.call(tool, {})
+    assert seen == [("jobs_list_containers", gateway.PM2_READ_TIMEOUT), ("prod3_list_containers", gateway.READ_TIMEOUT),
+                    ("list_containers", gateway.READ_TIMEOUT), ("restart_container", gateway.WRITE_TIMEOUT)]
+    assert gateway.PM2_READ_TIMEOUT > pm2_ops.SSH_TIMEOUT, "pm2-ops' own error should arrive before the gateway gives up"
+
+
 # ---- a watcher pass, through a gateway that fronts Pm2Ops ----
 
 class Pm2Gateway:
