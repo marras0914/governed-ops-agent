@@ -54,13 +54,24 @@ def check_gateway(gw) -> tuple[str, str]:
 
 
 def check_remote(gw) -> tuple[str, str]:
-    name = os.environ.get("OPSAGENT_REMOTE_HOST", "").strip()
-    if not name:
-        return SKIP, "no read-only host (OPSAGENT_REMOTE_HOST)"
-    try:
-        from .tools.gateway import remote_host
+    from .tools.gateway import remote_host
 
-        remote_host()
+    return _check_host(gw, "OPSAGENT_REMOTE_HOST", remote_host, "containers", "is the tunnel up? docker compose logs remote-tunnel")
+
+
+def check_pm2(gw) -> tuple[str, str]:
+    from .tools.gateway import pm2_host
+
+    return _check_host(gw, "OPSAGENT_PM2_HOST", pm2_host, "pm2 apps",
+                       "is the read script installed and the key pinned to it? docs/pm2-hosts.md; docker compose logs gateway")
+
+
+def _check_host(gw, var: str, validate, things: str, hint: str) -> tuple[str, str]:
+    name = os.environ.get(var, "").strip()
+    if not name:
+        return SKIP, f"no read-only host ({var})"
+    try:
+        validate()
     except SystemExit as e:
         return FAIL, str(e)
     if gw is None:
@@ -73,12 +84,12 @@ def check_remote(gw) -> tuple[str, str]:
     if writes:
         return FAIL, f"{name} must be read-only, but the gateway offers {', '.join(writes)}"
     if f"{name}_list_containers" not in tools:
-        return FAIL, f"the gateway has no {name}_* tools: is OPSAGENT_REMOTE_HOST set for the gateway too?"
+        return FAIL, f"the gateway has no {name}_* tools: is {var} set for the gateway too?"
     try:
         n = len(gw.call(f"{name}_list_containers", {}))
     except Exception as e:
-        return FAIL, f"{name}_list_containers failed: {e} (is the tunnel up? docker compose logs remote-tunnel)"
-    return OK, f"{name}: {n} containers, read-only (no write tools)"
+        return FAIL, f"{name}_list_containers failed: {e} ({hint})"
+    return OK, f"{name}: {n} {things}, read-only (no write tools)"
 
 
 def check_channel() -> tuple[str, str]:
@@ -246,7 +257,7 @@ def doctor(gw_factory: Callable | None = None, log=print) -> int:
 
     gw = (gw_factory or runs.gateway)()
     checks = [("policy", check_policy), ("database", check_database), ("gateway", lambda: check_gateway(gw)),
-              ("remote host", lambda: check_remote(gw)), ("chat channel", check_channel), ("teams bot", check_teamsbot), ("hermes", check_hermes),
+              ("remote host", lambda: check_remote(gw)), ("pm2 host", lambda: check_pm2(gw)), ("chat channel", check_channel), ("teams bot", check_teamsbot), ("hermes", check_hermes),
               ("api token", check_api_token), ("cloud logs", check_cloud_logs), ("source code", check_sources), ("patches", check_patches),
               ("pull requests", check_pull_requests)]
     failed = 0

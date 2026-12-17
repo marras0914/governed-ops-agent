@@ -109,22 +109,24 @@ def database_item(dsn: str | None) -> Item:
 
 
 def remote_item(gw, host: str, policy, now: datetime) -> Item:
-    from .rules import is_watched
     from .tools.gateway import GatewayReader
-    from .watch import in_trouble, replaced_services
+    from .watch import in_trouble, replaced_services, watched as is_watched
 
     containers = GatewayReader(gw, host).list()
     replaced = replaced_services(containers)
-    watched = [c for c in containers if is_watched(c.get("image", ""), policy)]
-    scope = f"watched ({', '.join(policy.watch_images)})" if policy.watch_images else "watched (all)"
+    watched = [c for c in containers if is_watched(c, policy)]
     running = sum(c.get("status") == "running" for c in watched)
     trouble = [c for c in watched if in_trouble(c, now, replaced)]
-    parts = [f"{len(containers)} containers, {len(watched)} {scope}: {running} running"]
+    if containers and all(c.get("kind") == "pm2" for c in containers):
+        parts = [f"{len(containers)} pm2 apps: {running} running"]
+    else:
+        scope = f"watched ({', '.join(policy.watch_images)})" if policy.watch_images else "watched (all)"
+        parts = [f"{len(containers)} containers, {len(watched)} {scope}: {running} running"]
     if stopped := len(watched) - running - len(trouble):
         parts.append(f"{stopped} stopped cleanly")
     if trouble:
-        names = ", ".join(f"{c['name']} ({c.get('status')}{', ' + c['health'] if c.get('health') not in (None, 'none') else ''})"
-                          for c in trouble)
+        names = ", ".join(f"{c['name']} ({'not running' if c.get('missing') else c.get('status')}"
+                          f"{', ' + c['health'] if c.get('health') not in (None, 'none') else ''})" for c in trouble)
         parts.append(f"in trouble: {names}")
     else:
         parts.append("none in trouble")
@@ -205,24 +207,25 @@ def status_text(items: list[Item], host_label: str) -> str:
     return title + "\n\n" + "\n\n".join(i.line() for i in items) + "\n\nRead-only: this report changed nothing."
 
 
-def build(gw=None, host: str = "", dsn: str | None = None, policy=None, probe: Callable[[], str] | None = None,
+def build(gw=None, host: str | list[str] = "", dsn: str | None = None, policy=None, probe: Callable[[], str] | None = None,
           now: datetime | None = None, proc: str = "/proc", root: str = "/") -> str:
     from .rules import DEFAULT_POLICY
 
     now = now or datetime.now(UTC)
     policy = policy or DEFAULT_POLICY
+    hosts = [host] if isinstance(host, str) and host else list(host or [])
     checks: list[tuple[str, Callable[[], Item | None]]] = [
         ("Runner", lambda: runner(proc, root)),
         ("Gateway", lambda: gateway_item(gw)),
         ("Database", lambda: database_item(dsn)),
     ]
-    if host:
-        checks.append((host, lambda: remote_item(gw, host, policy, now)))
+    for h in hosts:
+        checks.append((h, lambda h=h: remote_item(gw, h, policy, now)))
     if dsn:
         checks.append(("Last 24 h", lambda: runs_item(recent_runs(dsn, now - timedelta(hours=24)))))
     checks.append(("Model", lambda: model_item(probe or model_probe)))
     items = [i for label, fn in checks if (i := safely(label, fn)) is not None]
-    return status_text(items, host or "opsagent")
+    return status_text(items, " + ".join(hosts) or "opsagent")
 
 
 def post_once(log=print) -> int:
@@ -233,12 +236,9 @@ def post_once(log=print) -> int:
     if n is None:
         log("daily: no chat channel is set up (OPSAGENT_NOTIFY)")
         return 1
-    host = os.environ.get("OPSAGENT_REMOTE_HOST", "").strip()
-    if host:
-        from .tools.gateway import remote_host
+    from .tools.gateway import watched_hosts
 
-        host = remote_host()
-    n.report(build(gw=runs.gateway(), host=host, dsn=dsn()))
+    n.report(build(gw=runs.gateway(), host=watched_hosts(), dsn=dsn()))
     log(f"daily: status card sent ({n.name})")
     return 0
 

@@ -106,15 +106,34 @@ def tool_prefix(host: str) -> str:
     return f"{host}_" if host else ""
 
 
-def remote_host() -> str:
+def remote_host(var: str = "OPSAGENT_REMOTE_HOST") -> str:
     """The read-only host this stack watches (OPSAGENT_REMOTE_HOST): a short name, which becomes its tools' prefix and
-    part of its runs' threads. The address is elsewhere (REMOTE_SSH_HOST, the tunnel)."""
-    name = os.environ.get("OPSAGENT_REMOTE_HOST", "").strip()
+    part of its runs' threads. The address is elsewhere (REMOTE_SSH_HOST, the tunnel). pm2_host() is the same for a
+    host that runs its apps with pm2."""
+    name = os.environ.get(var, "").strip()
     if not name:
-        raise SystemExit("Set OPSAGENT_REMOTE_HOST in .env: the short name of the read-only host to watch (e.g. prod3).")
+        raise SystemExit(f"Set {var} in .env: the short name of the read-only host to watch (e.g. prod3).")
     if not HOST_NAME.match(name):
-        raise SystemExit(f"OPSAGENT_REMOTE_HOST={name!r}: use 1 to 16 lowercase letters and digits, starting with a letter.")
+        raise SystemExit(f"{var}={name!r}: use 1 to 16 lowercase letters and digits, starting with a letter.")
     return name
+
+
+def pm2_host() -> str:
+    """The read-only pm2 host this stack watches (OPSAGENT_PM2_HOST), named like remote_host(). docs/pm2-hosts.md."""
+    name = remote_host("OPSAGENT_PM2_HOST")
+    if name == os.environ.get("OPSAGENT_REMOTE_HOST", "").strip():
+        raise SystemExit("OPSAGENT_PM2_HOST and OPSAGENT_REMOTE_HOST must be different names: each is its tools' prefix.")
+    return name
+
+
+def watched_hosts() -> list[str]:
+    """Every read-only host this stack watches, Docker first: the names set in OPSAGENT_REMOTE_HOST and OPSAGENT_PM2_HOST."""
+    hosts = []
+    if os.environ.get("OPSAGENT_REMOTE_HOST", "").strip():
+        hosts.append(remote_host())
+    if os.environ.get("OPSAGENT_PM2_HOST", "").strip():
+        hosts.append(pm2_host())
+    return hosts
 
 
 class GatewayReader:

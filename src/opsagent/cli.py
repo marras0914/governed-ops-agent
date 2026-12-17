@@ -133,6 +133,7 @@ def main(argv: list[str] | None = None) -> int:
     on = w.add_mutually_exclusive_group()
     on.add_argument("--host", default="", help="a read-only host behind the gateway (e.g. leo): report, never act")
     on.add_argument("--remote", action="store_true", help="the read-only host named in OPSAGENT_REMOTE_HOST")
+    on.add_argument("--pm2", action="store_true", help="the read-only pm2 host named in OPSAGENT_PM2_HOST (docs/pm2-hosts.md)")
     sub.add_parser("doctor", help="check this box's setup: database, policy, gateway, remote host, chat channel")
     dl = sub.add_parser("daily", help="post a status card every day at DAILY_AT in DAILY_TZ (default 07:30 America/Chicago)")
     dl.add_argument("--once", action="store_true", help="post one card now and exit")
@@ -214,10 +215,10 @@ def main(argv: list[str] | None = None) -> int:
         return run_teamsbot()
 
     if a.cmd == "watch":
-        from .tools.gateway import remote_host
+        from .tools.gateway import pm2_host, remote_host
         from .watch import watch
 
-        return watch(every=a.every, once=a.once, host=remote_host() if a.remote else a.host)
+        return watch(every=a.every, once=a.once, host=remote_host() if a.remote else pm2_host() if a.pm2 else a.host)
 
     if a.cmd == "doctor":
         from .doctor import doctor

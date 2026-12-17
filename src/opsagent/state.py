@@ -44,6 +44,7 @@ class ContainerFacts(BaseModel):
     exit_code: int | None = None
     restart_count: int = 0
     health: str = "none"  # healthy, unhealthy, starting, none
+    health_detail: str = ""  # why, when the reader knows more than "unhealthy" (a pm2 host: which check failed)
     oom_killed: bool = False
     image: str = ""
     previous_image: str | None = None  # what a rollback would go back to, if anything

@@ -50,6 +50,7 @@ services:
       OPSAGENT_NOTIFY: ${OPSAGENT_NOTIFY:-}
       OPSAGENT_POLICY: ${OPSAGENT_POLICY:-}
       OPSAGENT_REMOTE_HOST: ${OPSAGENT_REMOTE_HOST:-}
+      OPSAGENT_PM2_HOST: ${OPSAGENT_PM2_HOST:-}
       DAILY_AT: ${DAILY_AT:-}   # the daily status card (empty: 07:30 America/Chicago)
       DAILY_TZ: ${DAILY_TZ:-}
       OLLAMA_URL: ${OLLAMA_URL:-}
@@ -109,10 +110,15 @@ services:
       CORDON_GATEWAY_TOKEN: ${CORDON_GATEWAY_TOKEN:?set CORDON_GATEWAY_TOKEN in .env}
       OPSAGENT_POLICY: ${OPSAGENT_POLICY:-}
       OPSAGENT_REMOTE_HOST: ${OPSAGENT_REMOTE_HOST:-}
+      # A pm2 host, read-only (docs/pm2-hosts.md): its key and known_hosts are keys/pm2/key and keys/pm2/known_hosts
+      OPSAGENT_PM2_HOST: ${OPSAGENT_PM2_HOST:-}
+      PM2_SSH_USER: ${PM2_SSH_USER:-}
+      PM2_SSH_HOST: ${PM2_SSH_HOST:-}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./audit:/audit
       - ./config:/app/config:ro   # the site's policy file, at the same path as in the agent services
+      - ./keys/pm2:/keys/pm2:ro   # only the pm2 host's key; the remote tunnel's key stays with the tunnel
     # Healthy once it answers HTTP at all (401 without the token counts): the services below wait for this, so a
     # watcher's first check doesn't race the gateway's start and fail with "couldn't reach the gateway".
     healthcheck:
@@ -206,6 +212,21 @@ services:
         condition: service_healthy
       remote-tunnel:
         condition: service_started
+
+  # A host that runs its apps with pm2, read-only (profile "pm2", with OPSAGENT_PM2_HOST naming it): the gateway's
+  # pm2-ops server reaches it over SSH with a key the host pins to one read script; its incidents are reported, never
+  # acted on. docs/pm2-hosts.md.
+  watcher-pm2:
+    <<: *agent
+    profiles: ["pm2"]
+    container_name: opsagent-watcher-pm2
+    command: ["watch", "--pm2", "--every", "60"]
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      gateway:
+        condition: service_healthy
 
   # The approval bot: long-polls Telegram and resumes a paused run when an allowed person taps Approve or Reject.
   # Without TELEGRAM_BOT_TOKEN it says so and exits (approvals then go through the API or `opsagent approve`).
