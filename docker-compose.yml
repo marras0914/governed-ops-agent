@@ -67,7 +67,7 @@ services:
       SOURCE_GIT_HOSTS: ${SOURCE_GIT_HOSTS:-}
       SOURCE_GIT_TOKEN: ${SOURCE_GIT_TOKEN:-}
       OPSAGENT_PROPOSE_PATCHES: ${OPSAGENT_PROPOSE_PATCHES:-}   # 1: a checked diff in alerts with a code hint; never applied
-      OPSAGENT_OPEN_PRS: ${OPSAGENT_OPEN_PRS:-}   # 1: alerts say how to open the patch as a draft PR (the pullrequest service)
+      OPSAGENT_OPEN_PRS: ${OPSAGENT_OPEN_PRS:-}   # 1: alerts offer the patch as a draft PR (button or command; the pullrequest service)
       LANGSMITH_API_KEY: ${LANGSMITH_API_KEY:-}
       LANGSMITH_PROJECT: ${LANGSMITH_PROJECT:-}
       LANGSMITH_ENDPOINT: ${LANGSMITH_ENDPOINT:-https://api.smith.langchain.com}
@@ -229,12 +229,20 @@ services:
       postgres:
         condition: service_healthy
 
-  # A proposed patch as a draft pull request, run on demand by the person approving it (src/opsagent/pullrequests.py):
+  # Proposed patches as draft pull requests (src/opsagent/pullrequests.py), profile "prs". Running, it opens the ones
+  # approvers ask for with the Teams bot's "Open draft PR" button (the bot only queues them); on demand, from a shell:
   #   docker compose run --rm pullrequest open-pr --thread 'triage/...' --by NAME
-  # The only service that gets the write token: the watcher, the bots, the API and the daily card never hold it.
+  # The only service that gets the write token: the watcher, the bots, the API and the daily card never hold it, and
+  # nothing connects to it (it only reads its queue in Postgres and calls out to the repository).
   pullrequest:
     <<: *agent
-    profiles: ["cli"]
+    profiles: ["prs"]
+    container_name: opsagent-pullrequest
+    command: ["pr-worker"]
+    restart: on-failure   # with OPSAGENT_OPEN_PRS off it says so and exits 0
+    depends_on:
+      postgres:
+        condition: service_healthy
     environment:
       <<: *agent_env
       OPSAGENT_OPEN_PRS: ${OPSAGENT_OPEN_PRS:-}
