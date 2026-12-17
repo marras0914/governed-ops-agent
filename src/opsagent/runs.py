@@ -77,8 +77,8 @@ def code_lines(result: dict) -> str:
         from .pullrequests import enabled
 
         if enabled() and result.get("live") and result.get("thread"):
-            text += (f"\nTo open it as a draft pull request: docker compose run --rm pullrequest open-pr "
-                     f"--thread '{result['thread']}' --by YOUR-NAME")
+            text += (f"\nTo open it as a draft pull request: the Open draft PR button (Teams bot), or docker compose "
+                     f"run --rm pullrequest open-pr --thread '{result['thread']}' --by YOUR-NAME")
     return text
 
 
@@ -244,18 +244,21 @@ def notify(result: dict, graph, cfg) -> None:
         advice = {"restart": "restart it", "rollback": "roll it back", "escalate": "a person should look"}[result["proposal"]]
         _report(n, f"{result['host']}: {result['container']} ({(result['category'] or '').replace('_', ' ')})\n\n"
                    f"{result['explanation']}{code_lines(result)}\n\nSuggested: {advice}. {result['reason']}\n"
-                   f"Read-only: nothing was changed.", result.get("thread"))
+                   f"Read-only: nothing was changed.", result.get("thread"), pr=bool(result.get("patch")))
         result["notified"] = f"reported, read-only ({n.name})"
     elif result["live"] and result["proposal"] == Action.ESCALATE.value and n is not None:
         _report(n, f"{result['container']} needs a person: {result['reason']}\n\n{result['explanation']}{code_lines(result)}",
-                result.get("thread"))
+                result.get("thread"), pr=bool(result.get("patch")))
         result["notified"] = f"told a person ({n.name})"
 
 
-def _report(n, text: str, thread: str) -> None:
-    """A report about one run. A channel that can hand runs to Hermes (Telegram with HERMES_WEBHOOK_* set) gets the
-    thread and the request store, for its "Ask Hermes" button; the others just get the text."""
-    if getattr(n, "handoff", None) and dsn():
+def _report(n, text: str, thread: str, pr: bool = False) -> None:
+    """A report about one live run. A channel that can hand runs to Hermes (Telegram with HERMES_WEBHOOK_* set) gets
+    the thread and the request store, for its "Ask Hermes" button; the Teams bot gets the thread when the run has a
+    proposed patch, for its "Open draft PR" button; the others just get the text."""
+    if pr and thread and getattr(n, "name", "") == "teamsbot":
+        n.report(text, pr_thread=thread)
+    elif getattr(n, "handoff", None) and dsn():
         from .notify.requests import PostgresStore
 
         n.report(text, thread=thread, store=PostgresStore(dsn()))

@@ -83,10 +83,22 @@ def card(title: str, paragraphs: list[str], footer: str = "", attention: bool = 
                     "version": "1.4", "msteams": {"width": "Full"}, "body": body}}]}
 
 
-def report_card(text: str) -> dict:
-    """A report is the same text Telegram gets: its first line is the title, blank lines separate paragraphs."""
+OPEN_PR_TITLE = "Open draft PR"
+
+
+def open_pr_action(pr: dict) -> dict:
+    """The Teams bot's button for a proposed patch: an approver's tap queues a draft pull request (pullrequests.py)."""
+    return {"type": "Action.Execute", "title": OPEN_PR_TITLE, "verb": "openpr", "data": pr}
+
+
+def report_card(text: str, pr: dict | None = None) -> dict:
+    """A report is the same text Telegram gets: its first line is the title, blank lines separate paragraphs. `pr`
+    (the Teams bot, for a live run with a patch) adds the Open draft PR button."""
     title, _, rest = text.strip().partition("\n")
-    return card(title, rest.split("\n\n"))
+    msg = card(title, rest.split("\n\n"))
+    if pr:
+        msg["attachments"][0]["content"]["actions"] = [open_pr_action(pr)]
+    return msg
 
 
 def code_paragraph(r: dict) -> list[str]:
@@ -103,9 +115,10 @@ def patch_paragraph(r: dict) -> list[str]:
     return [patch_block(r["patch"])] if r.get("patch") else []
 
 
-def request_card(r: dict, buttons: dict | None = None, status: str = "") -> dict:
+def request_card(r: dict, buttons: dict | None = None, status: str = "", pr: dict | None = None) -> dict:
     """The approval request. `buttons` (the Teams bot: the data its Approve and Reject buttons carry) adds them, and
-    says so instead of the command line; `status` (an answered request, as the bot redraws it) replaces both."""
+    says so instead of the command line; `status` (an answered request, as the bot redraws it) replaces both. `pr`
+    (the Teams bot, for a live run with a patch) adds Open draft PR, which stays after the request is answered."""
     action = {"restart": "Restart", "rollback": "Roll back"}.get(r["action"], r["action"])
     t = r["thread"]
     if status:
@@ -120,11 +133,15 @@ def request_card(r: dict, buttons: dict | None = None, status: str = "") -> dict
                [f"{(r['category'] or '').replace('_', ' ')}: {'; '.join(r['evidence'])}", r["explanation"], *code_paragraph(r),
                 *patch_paragraph(r), r["reason"], how],
                footer=TEST_FOOTER if test else "Nothing changes until a person approves.", attention=not (test or status))
+    actions = []
     if buttons is not None and not status:
         # Adaptive Card Universal Actions: a tap reaches the bot as an adaptiveCard/action invoke (notify/teamsbot.py)
-        msg["attachments"][0]["content"]["actions"] = [
-            {"type": "Action.Execute", "title": "Approve", "verb": "approve", "data": buttons, "style": "positive"},
-            {"type": "Action.Execute", "title": "Reject", "verb": "reject", "data": buttons, "style": "destructive"}]
+        actions = [{"type": "Action.Execute", "title": "Approve", "verb": "approve", "data": buttons, "style": "positive"},
+                   {"type": "Action.Execute", "title": "Reject", "verb": "reject", "data": buttons, "style": "destructive"}]
+    if pr:
+        actions.append(open_pr_action(pr))
+    if actions:
+        msg["attachments"][0]["content"]["actions"] = actions
     return msg
 
 

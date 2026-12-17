@@ -1,8 +1,10 @@
 """A proposed patch as a draft pull request, when a person says so: the one place this agent writes to a repository.
 
-`opsagent open-pr --thread T --by NAME` (the `pullrequest` service) is the go-ahead: the person running it has read the
-patch on the alert. Nothing here runs from the watcher, a bot or the API, and nothing here merges, completes or approves
-a pull request: a person reviews it and merges it in the repository as usual, under its branch policies.
+The go-ahead is a person's, one of two ways: `opsagent open-pr --thread T --by NAME` (the `pullrequest` service), or an
+approver's tap on the alert's "Open draft PR" button in Teams, which only queues the request for the worker below (the
+bot never holds the write token). Nothing here runs from the watcher or the API on its own, and nothing here merges,
+completes or approves a pull request: a person reviews it and merges it in the repository as usual, under its branch
+policies.
 
 What happens, each step refusing on any doubt:
 1. The run must be a live incident with a patch (patches.py), and its repository must be on SOURCE_GIT_HOSTS and an
@@ -317,6 +319,111 @@ def open_pr(thread: str, by: str, *, load: Callable[[str], TriageState | None], 
         except Exception:
             pass  # the pull request is open; a missed message mustn't hide that
     return {"status": "opened", "url": link, "branch": branch}
+
+
+# ---- from a button: the bot queues, the worker opens ----
+# The Teams bot faces the internet (through the relay), so it never holds the write token: an approver's tap on
+# "Open draft PR" only records the request here, after the bot's own checks (Microsoft's token, the tenant, the
+# approver list). The worker (`opsagent pr-worker`, the pullrequest service) has no inbound connection at all; it
+# takes each request and runs open_pr exactly as the command line does, then says how it went in the chat channel.
+class PostgresPRQueue:
+    def __init__(self, dsn: str):
+        self.dsn = dsn
+
+    def _conn(self):
+        import psycopg
+
+        c = psycopg.connect(self.dsn, autocommit=True)
+        c.execute("""CREATE TABLE IF NOT EXISTS opsagent_pr_requests (thread text PRIMARY KEY, requested_by text NOT NULL,
+                     status text NOT NULL, detail text NOT NULL DEFAULT '', requested_at timestamptz NOT NULL DEFAULT now(),
+                     updated_at timestamptz NOT NULL DEFAULT now())""")
+        return c
+
+    def request(self, thread: str, by: str) -> dict | None:
+        """None when this is a new request (a refused one can be asked again); else the request that's there."""
+        with self._conn() as c:
+            r = c.execute("""INSERT INTO opsagent_pr_requests (thread, requested_by, status) VALUES (%s, %s, 'waiting')
+                             ON CONFLICT (thread) DO UPDATE SET requested_by = EXCLUDED.requested_by, status = 'waiting',
+                               detail = '', requested_at = now(), updated_at = now()
+                             WHERE opsagent_pr_requests.status = 'refused'
+                             RETURNING thread""", (thread, by)).fetchone()
+            if r:
+                return None
+            row = c.execute("SELECT requested_by, status, detail FROM opsagent_pr_requests WHERE thread = %s", (thread,)).fetchone()
+            return dict(zip(("requested_by", "status", "detail"), row)) if row else None
+
+    def take(self) -> tuple[str, str] | None:
+        """The oldest waiting request, marked as being worked on: (thread, requested_by)."""
+        with self._conn() as c:
+            r = c.execute("""UPDATE opsagent_pr_requests SET status = 'working', updated_at = now() WHERE thread = (
+                               SELECT thread FROM opsagent_pr_requests WHERE status = 'waiting' ORDER BY requested_at
+                               FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING thread, requested_by""").fetchone()
+            return (r[0], r[1]) if r else None
+
+    def finish(self, thread: str, status: str, detail: str) -> None:
+        with self._conn() as c:
+            c.execute("UPDATE opsagent_pr_requests SET status = %s, detail = %s, updated_at = now() WHERE thread = %s",
+                      (status, detail[:500], thread))
+
+    def recover(self) -> None:
+        """A worker that died mid-request leaves it 'working': back in the queue (open_pr's own claim stops doubles)."""
+        with self._conn() as c:
+            c.execute("UPDATE opsagent_pr_requests SET status = 'waiting' WHERE status = 'working'")
+
+
+def work_once(queue, opener: Callable[[str, str], dict], notify: Callable[[str], None] | None,
+              log: Callable[[str], None] = print) -> bool:
+    """Handle one queued request, if there is one. True if there was."""
+    item = queue.take()
+    if item is None:
+        return False
+    thread, by = item
+    say = notify or (lambda m: None)
+    try:
+        out = opener(thread, by)
+    except Refused as e:
+        queue.finish(thread, "refused", str(e))
+        log(f"pr-worker: {thread}: refused: {e}")
+        say(f"No draft pull request for {thread}\n\n{e}")
+        return True
+    except Exception as e:  # never stop the worker; say what kind of failure, never its text (it could hold a URL)
+        queue.finish(thread, "refused", type(e).__name__)
+        log(f"pr-worker: {thread}: failed ({type(e).__name__})")
+        say(f"No draft pull request for {thread}\n\nIt failed ({type(e).__name__}); `docker compose logs pullrequest` has more.")
+        return True
+    queue.finish(thread, "opened", out["url"])
+    log(f"pr-worker: {thread}: {out['status']} {out['url']}")
+    if out["status"] == "already":
+        say(f"Draft pull request for {thread} was already open (by {out['opened_by']}): {out['url']}")
+    return True
+
+
+def worker(every: int = 10, log=print) -> int:
+    """`opsagent pr-worker`: open the draft pull requests approvers asked for with the Teams button."""
+    import time
+
+    from . import runs
+    from .checkpoint import dsn
+
+    if not enabled():
+        log("pr-worker: draft pull requests are off (OPSAGENT_OPEN_PRS): nothing to do.")
+        return 0
+    if not os.environ.get("SOURCE_GIT_WRITE_TOKEN"):
+        log("pr-worker: SOURCE_GIT_WRITE_TOKEN isn't set: it can't open anything.")
+        return 2
+    queue, store = PostgresPRQueue(dsn()), PostgresPRs(dsn())
+    queue.recover()
+    n = runs.notifier()
+    notify = n.report if n else None
+    log(f"pr-worker: waiting for requests (every {every} s)")
+    while True:
+        try:
+            while work_once(queue, lambda t, by: open_pr(t, by, load=runs.load_state, store=store, notify=notify, log=log),
+                            notify, log):
+                pass
+        except Exception as e:  # the database went away: wait and try again
+            log(f"pr-worker: couldn't read the queue ({type(e).__name__})")
+        time.sleep(every)
 
 
 def open_pr_cli(thread: str, by: str, log=print) -> int:

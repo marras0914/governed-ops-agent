@@ -79,10 +79,14 @@ def run_teamsbot() -> int:
     try:
         bot = TeamsBot.from_env()
         approvers = approvers_from_env()
+        from .pullrequests import PostgresPRQueue
+        from .pullrequests import enabled as prs_enabled
+
         handler = Handler(bot, BotAuth(os.environ["TEAMS_BOT_APP_ID"].strip(), os.environ["TEAMS_BOT_TENANT_ID"].strip()),
                           PostgresStore(dsn()), runs.begin_answer, runs.lookup, approvers,
                           float(os.environ.get("TEAMS_BOT_MAX_AGE_HOURS") or DEFAULT_MAX_AGE_HOURS),
-                          relay_path=os.environ.get("AZURE_RELAY_PATH", ""), log=log)
+                          relay_path=os.environ.get("AZURE_RELAY_PATH", ""), log=log,
+                          pr_queue=PostgresPRQueue(dsn()) if prs_enabled() else None)
         beat = PostgresBotState(dsn())
         relay = Relay.from_env(handler.http, log=log,
                                heartbeat=lambda: beat.put("relay", {"at": datetime.now(UTC).isoformat()}))
@@ -148,13 +152,16 @@ def main(argv: list[str] | None = None) -> int:
                                         "approval, nothing is merged (OPSAGENT_OPEN_PRS, the pullrequest service)")
     op.add_argument("--thread", required=True)
     op.add_argument("--by", required=True, help="who is approving it")
+    pw = sub.add_parser("pr-worker", help="open the draft pull requests approvers ask for with the Teams button "
+                                          "(the pullrequest service; it alone holds the write token)")
+    pw.add_argument("--every", type=int, default=10, help="seconds between looks at the queue")
     s = sub.add_parser("api", help="serve the HTTP API (needs OPSAGENT_API_TOKEN)")
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=8077)
     a = ap.parse_args(argv)
     tracing.disable_automatic_tracing()
 
-    needs_db = a.cmd in ("approve", "history", "bot", "teamsbot", "resume", "watch", "patch", "open-pr")
+    needs_db = a.cmd in ("approve", "history", "bot", "teamsbot", "resume", "watch", "patch", "open-pr", "pr-worker")
     if needs_db and not dsn():
         print(f"Set OPSAGENT_DB to use '{a.cmd}'.", file=sys.stderr)
         return 2
@@ -254,6 +261,11 @@ def main(argv: list[str] | None = None) -> int:
         from .pullrequests import open_pr_cli
 
         return open_pr_cli(a.thread, a.by)
+
+    if a.cmd == "pr-worker":
+        from .pullrequests import worker
+
+        return worker(every=a.every, log=lambda m: print(m, flush=True))
 
     if a.cmd == "api":
         from .api import serve
