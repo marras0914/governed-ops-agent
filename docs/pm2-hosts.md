@@ -19,8 +19,10 @@ watcher-pm2 ──> gateway (Cordon) ──> pm2-ops (read tools only) ──ssh
   - `list`: every pm2 app (status, restarts, exit code, start time, the git origin and commit pm2 recorded, when the
     error log was last written) plus the apps saved with `pm2 save`, and on Windows the last result of a scheduled
     task named `<app>-healthcheck`;
-  - `host`: when the machine last booted, and on Windows its start-up scheduled tasks (a boot or sign-in trigger,
-    outside `\Microsoft\`; at most 10): when each last ran and its result. It doesn't call pm2;
+  - `host`: when the machine last booted, and on Windows the account's own start-up scheduled tasks (a boot or
+    sign-in trigger, run as the account pm2 runs as, filed in a task folder of their own such as `\apps\`: not the
+    root folder, where updaters put theirs, nor `\Microsoft\`; at most 10): when each last ran and its result. It
+    doesn't call pm2;
   - `logs NAME N`: the app's last N (at most 200) error-log lines, or output-log lines if the error log is empty.
 
   It never sends environment variables: pm2 keeps each app's environment, secrets and all, in its process list, so the

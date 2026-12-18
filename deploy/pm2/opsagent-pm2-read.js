@@ -8,8 +8,8 @@
 //   list               every pm2 app: status, restarts, exit code, start time, git origin, error-log activity, and the
 //                      result of a scheduled task named <app>-healthcheck if there is one; plus the apps pm2 has saved
 //                      (pm2 save) so an app that vanished still shows up
-//   host               the machine: when it last booted, and how its start-up scheduled tasks (at boot or sign-in,
-//                      outside \Microsoft\) last ran
+//   host               the machine: when it last booted, and how this account's start-up scheduled tasks (at boot or
+//                      sign-in, in a task folder of their own) last ran
 //   logs NAME LINES    the last LINES (1-200) lines of that app's error log, or of its output log if that's empty
 //
 // Environment variables are never sent: pm2 keeps every app's environment in its process list, with whatever secrets
@@ -95,9 +95,11 @@ function healthchecks() {
 }
 
 function startupTasks() {
-  // The tasks that run when the machine starts or someone signs in (pm2 resurrect, a screen lock...), outside
-  // Windows' own \Microsoft\ folder: did they run after the last boot, and how did they finish
-  return scheduledTasks("Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskPath -notlike '\\Microsoft\\*' -and " +
+  // This account's own start-up tasks (pm2 resurrect, a screen lock...): run as the account this script runs as (the
+  // one pm2 runs as), filed in a folder of their own (not the root, where updaters put theirs, nor \Microsoft\), with
+  // a boot or sign-in trigger. Did they run after the last boot, and how did they finish
+  return scheduledTasks("Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskPath -ne '\\' -and " +
+    "$_.TaskPath -notlike '\\Microsoft\\*' -and ([string]$_.Principal.UserId -split '\\\\')[-1] -eq $env:USERNAME -and " +
     "($_.Triggers | Where-Object { $_.CimClass.CimClassName -in 'MSFT_TaskLogonTrigger','MSFT_TaskBootTrigger' }) } | Select-Object -First 10")
     .map((t) => ({ task: t.name, state: t.state, result: t.result, last_run: t.last }));
 }
