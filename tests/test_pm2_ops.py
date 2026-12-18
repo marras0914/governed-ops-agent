@@ -29,7 +29,7 @@ def app(name="pricing", **kw):
     return {**base, **kw}
 
 
-def ops(apps=(), saved=None, daemon=True, logs=None):
+def ops(apps=(), saved=None, daemon=True, logs=None, host=None):
     calls = []
 
     def run(*request):
@@ -37,6 +37,8 @@ def ops(apps=(), saved=None, daemon=True, logs=None):
         if request[0] == "list":
             return {"now": MS(NOW), "daemon": daemon, "apps": list(apps) if daemon else [],
                     "saved": saved if saved is not None else [a["name"] for a in apps]}
+        if request[0] == "host":
+            return host or {"now": MS(NOW), "boot": MS(NOW - timedelta(days=3)), "startup_tasks": []}
         return {"name": request[1], "source": "error log", "lines": logs or []}
 
     o = Pm2Ops(run, now=lambda: NOW)
@@ -51,7 +53,8 @@ def by_name(rows):
 def test_a_running_app_is_a_running_container_and_not_trouble():
     row = by_name(ops([app()]).list_containers())["pricing"]
     assert row == {"name": "pricing", "status": "running", "image": "pm2:pricing", "health": "none", "exit_code": None,
-                   "swarm_service": "", "finished_at": "", "kind": "pm2"}
+                   "swarm_service": "", "finished_at": "", "kind": "pm2",
+                   "restarts": 0, "started_at": (NOW - timedelta(days=7)).isoformat(), "healthcheck": None}
     assert not in_trouble(row, NOW)
 
 
@@ -154,7 +157,7 @@ def test_there_are_no_write_tools():
 
     server = pm2_ops.build_server(ops([app()]), prefix="jobs_")
     names = {t.name for t in asyncio.run(server.list_tools())}
-    assert names == {"jobs_list_containers", "jobs_get_container", "jobs_get_logs"}
+    assert names == {"jobs_list_containers", "jobs_get_container", "jobs_get_logs", "jobs_get_host"}
 
 
 def test_the_ssh_runner_sends_the_request_and_reads_the_json(monkeypatch):
@@ -283,7 +286,78 @@ def test_the_daily_card_counts_pm2_apps(tmp_path, monkeypatch):
             return ops([app("a"), app("b", status="errored", exit_code=3)], saved=["a", "b", "c"]).list_containers()
 
     item = daily.remote_item(Gw(), "jobs", Policy(watch_images=["acme/*"]), NOW)
-    assert item.text == "3 pm2 apps: 1 running; in trouble: b (exited), c (not running)" and not item.ok
+    assert item.text.splitlines()[0] == "3 pm2 apps: 1 running; in trouble: b (exited), c (not running)" and not item.ok
+    assert item.line().splitlines()[0].endswith("(needs a look)"), "the flag goes on the summary, not the last app"
+
+
+def test_the_daily_card_has_a_line_per_pm2_app_with_uptime_restarts_and_healthcheck(monkeypatch):
+    from opsagent import daily
+
+    monkeypatch.setenv("DAILY_TZ", "UTC")
+    passed = {"task": "a-healthcheck", "state": "Ready", "result": 0, "last_run": "2026-12-17T17:00:00Z"}
+    failed = {"task": "b-healthcheck", "state": "Ready", "result": 2, "last_run": "2026-12-17T17:30:00Z"}
+    apps = [app("a", healthcheck=passed, restarts=1, started_at=MS(NOW - timedelta(days=2, hours=3))),
+            app("b", healthcheck=failed), app("c", healthcheck={**passed, "result": 0x41303, "last_run": None})]
+
+    class Gw:
+        def call(self, tool, args):
+            return ops(apps, saved=["a", "b", "c", "d"]).list_containers()
+
+    lines = daily.remote_item(Gw(), "jobs", Policy(), NOW).text.splitlines()
+    assert lines[1:] == ["· a: up 2 d 3 h, 1 restart; healthcheck passed Dec 17 17:00",
+                         "· b: up 7 d 0 h, 0 restarts; healthcheck failed Dec 17 17:30 (result 0x2)",
+                         "· c: up 7 d 0 h, 0 restarts; healthcheck never run",
+                         "· d: not running (saved in pm2 but not running)"]
+
+
+def test_get_host_says_whether_the_start_up_tasks_ran_since_the_boot():
+    boot = NOW - timedelta(days=3)
+    host = {"now": MS(NOW), "boot": MS(boot), "startup_tasks": [
+        {"task": "lock-on-logon", "state": "Ready", "result": 0, "last_run": (boot + timedelta(minutes=1)).isoformat()},
+        {"task": "pm2-resurrect", "state": "Ready", "result": 0, "last_run": (boot - timedelta(days=90)).isoformat()},
+        {"task": "never", "state": "Ready", "result": 0x41303, "last_run": None},
+        {"task": "broken", "state": "Ready", "result": 1, "last_run": (boot + timedelta(minutes=1)).isoformat()},
+    ]}
+    info = ops(host=host).get_host()
+    assert info["boot_time"] == boot.isoformat()
+    assert [(t["task"], t["since_boot"], t["failed"]) for t in info["startup_tasks"]] == [
+        ("lock-on-logon", True, False), ("pm2-resurrect", False, False), ("never", False, False), ("broken", True, True)]
+
+
+def test_the_daily_card_has_the_pm2_box(monkeypatch):
+    from opsagent import daily
+
+    monkeypatch.setenv("DAILY_TZ", "UTC")
+    boot = NOW - timedelta(days=3, hours=2)
+
+    def card(*tasks):
+        o = ops(host={"now": MS(NOW), "boot": MS(boot), "startup_tasks": list(tasks)})
+        return daily.box_item(Pm2Gateway(o), "jobs", NOW)
+
+    ran = {"task": "lock-on-logon", "result": 0, "last_run": (boot + timedelta(minutes=1)).isoformat()}
+    never = {"task": "pm2-resurrect", "result": 0x41303, "last_run": None}
+    item = card(ran, never)
+    assert item.ok and item.label == "jobs box"
+    assert item.text == "up 3 d 2 h (since Dec 14 16:00); at start-up: lock-on-logon ran Dec 14 16:01, pm2-resurrect never run"
+
+    # it ran once, long ago, but not after this boot: the start-up didn't happen as it should
+    stale = card({**ran, "last_run": (boot - timedelta(days=90)).isoformat()})
+    assert not stale.ok and stale.text.endswith("lock-on-logon hasn't run since the boot")
+    failed = card({**ran, "result": 1})
+    assert not failed.ok and "lock-on-logon failed Dec 14 16:01 (result 0x1)" in failed.text
+    assert card().text == "up 3 d 2 h (since Dec 14 16:00)"
+
+
+def test_the_daily_card_checks_the_pm2_box_only_for_the_pm2_host(monkeypatch):
+    from opsagent import daily
+
+    monkeypatch.setenv("OPSAGENT_PM2_HOST", "jobs")
+    seen = []
+    monkeypatch.setattr(daily, "remote_item", lambda gw, h, policy, now: seen.append(h) or daily.Item(h, "ok"))
+    monkeypatch.setattr(daily, "box_item", lambda gw, h, now: seen.append(f"{h} box") or daily.Item(f"{h} box", "ok"))
+    monkeypatch.setattr(daily, "runner", lambda proc, root: daily.Item("Runner", "ok"))
+    daily.build(gw=None, host=["prod3", "jobs"], probe=lambda: "m", now=NOW)
+    assert seen == ["prod3", "jobs", "jobs box"]
 
 
 # ---- the read script on the host (node), without pm2: the parts that don't need a daemon ----
@@ -306,7 +380,15 @@ def test_the_read_script_says_the_daemon_is_down_without_calling_pm2(tmp_path):
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
-@pytest.mark.parametrize("request_", ["restart pricing", "list; whoami", "logs ../../x 5", "logs pricing 5000", "", "pm2 kill"])
+def test_the_read_script_tells_the_boot_time_without_calling_pm2(tmp_path):
+    code, out = read_script(tmp_path, "host")
+    assert code == 0 and set(out) == {"now", "boot", "startup_tasks"} and 0 < out["boot"] <= out["now"]
+    assert all(set(t) == {"task", "state", "result", "last_run"} for t in out["startup_tasks"])
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+@pytest.mark.parametrize("request_", ["restart pricing", "list; whoami", "logs ../../x 5", "logs pricing 5000", "", "pm2 kill",
+                                      "host; whoami", "host x"])
 def test_the_read_script_answers_only_list_and_logs(tmp_path, request_):
     code, out = read_script(tmp_path, request_)
     assert code == 2 and out["error"].startswith("only")

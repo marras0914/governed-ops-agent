@@ -45,8 +45,9 @@ const remoteServers = remote ? [{
 }] : [];
 
 // A third, named by OPSAGENT_PM2_HOST (e.g. jobs), is a host that runs its apps with pm2, read-only: pm2-ops has only
-// the three read tools (<host>_*) and reaches the host over SSH with a key the host pins to one read script
-// (deploy/pm2/opsagent-pm2-read.js). docs/pm2-hosts.md. Without OPSAGENT_PM2_HOST there is no third server.
+// the three read tools (<host>_*) plus <host>_get_host (the machine's boot time and start-up tasks), and reaches the
+// host over SSH with a key the host pins to one read script (deploy/pm2/opsagent-pm2-read.js). docs/pm2-hosts.md.
+// Without OPSAGENT_PM2_HOST there is no third server.
 const pm2 = (process.env.OPSAGENT_PM2_HOST || '').trim();
 if (pm2 && !/^[a-z][a-z0-9]{0,15}$/.test(pm2)) {
   throw new Error(`OPSAGENT_PM2_HOST=${JSON.stringify(pm2)}: use 1 to 16 lowercase letters and digits, starting with a letter`);
@@ -54,7 +55,7 @@ if (pm2 && !/^[a-z][a-z0-9]{0,15}$/.test(pm2)) {
 if (pm2 && pm2 === remote) {
   throw new Error('OPSAGENT_PM2_HOST and OPSAGENT_REMOTE_HOST must be different names');
 }
-const pm2Tools = ['list_containers', 'get_container', 'get_logs'].map((t) => `${pm2}_${t}`);
+const pm2Tools = ['list_containers', 'get_container', 'get_logs', 'get_host'].map((t) => `${pm2}_${t}`);
 const pm2Servers = pm2 ? [{
   name: pm2,
   transport: 'stdio',

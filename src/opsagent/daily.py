@@ -1,7 +1,8 @@
 """`opsagent daily`: one status card a day in the chat channel, so a quiet channel means "all good", not "broken".
 
 The card covers the runner (uptime, disk, memory), the stack (gateway, database), the read-only host if there is one
-(its watched containers), the runs of the last 24 hours, and the model chain (a one-line probe that sends no
+(its watched containers), a pm2 host if there is one (each app's uptime, restarts and healthcheck; the machine's
+uptime and whether its start-up tasks ran), the runs of the last 24 hours, and the model chain (a one-line probe that sends no
 container data). Every item is best effort: one that can't be checked becomes a line that says so, and the card still
 goes out. Only reads; nothing is restarted. No secrets, URLs or log lines go in the card.
 
@@ -36,7 +37,8 @@ class Item:
     ok: bool = True
 
     def line(self) -> str:
-        return f"{self.label}: {self.text}" + ("" if self.ok else " (needs a look)")
+        head, sep, rest = self.text.partition("\n")  # detail lines (a pm2 host's apps) follow the summary
+        return f"{self.label}: {head}" + ("" if self.ok else " (needs a look)") + sep + rest
 
 
 # ---- when ----
@@ -108,6 +110,49 @@ def database_item(dsn: str | None) -> Item:
     return Item("Database", "answers")
 
 
+def local_tz() -> ZoneInfo:
+    return ZoneInfo(os.environ.get("DAILY_TZ") or DEFAULT_TZ)
+
+
+def _when(iso: str | None, tz: ZoneInfo) -> datetime | None:
+    try:
+        return datetime.fromisoformat(iso).astimezone(tz) if iso else None
+    except ValueError:
+        return None
+
+
+# A scheduled task's last result, in words: 0 passed; these three aren't failures either (pm2_ops.TASK_OK)
+TASK_WORDS = {0x41301: "running now", 0x41303: "never run", 0x41325: "queued"}
+
+
+def task_text(t: dict, tz: ZoneInfo, verb: str = "passed") -> str:
+    result, last = t.get("result"), _when(t.get("last_run"), tz)
+    at = f" {last:%b %d %H:%M}" if last else ""
+    if result in TASK_WORDS:
+        return TASK_WORDS[result]
+    if t.get("failed"):
+        return f"failed{at} (result 0x{int(result):X})"
+    return f"{verb}{at}" if result is not None else "never run"
+
+
+def pm2_app_line(c: dict, now: datetime, tz: ZoneInfo) -> str:
+    name = c.get("name", "?")
+    if c.get("missing"):
+        return f"· {name}: not running ({c.get('why') or 'gone'})"
+    parts = []
+    started = _when(c.get("started_at"), tz)
+    if c.get("status") == "running" and started:
+        parts.append(f"up {_duration((now - started).total_seconds())}")
+    else:
+        parts.append(c.get("status") or "?")
+    n = int(c.get("restarts") or 0)
+    parts.append(f"{n} restart{'s' if n != 1 else ''}")
+    line = f"· {name}: {', '.join(parts)}"
+    if hc := c.get("healthcheck"):
+        line += f"; healthcheck {task_text(hc, tz)}"
+    return line
+
+
 def remote_item(gw, host: str, policy, now: datetime) -> Item:
     from .tools.gateway import GatewayReader
     from .watch import in_trouble, replaced_services, watched as is_watched
@@ -130,7 +175,28 @@ def remote_item(gw, host: str, policy, now: datetime) -> Item:
         parts.append(f"in trouble: {names}")
     else:
         parts.append("none in trouble")
-    return Item(host, "; ".join(parts), ok=not trouble)
+    text = "; ".join(parts)
+    if containers and all(c.get("kind") == "pm2" for c in containers):  # one line per app under the summary
+        tz = local_tz()
+        text += "".join("\n" + pm2_app_line(c, now, tz) for c in sorted(containers, key=lambda c: c.get("name", "")))
+    return Item(host, text, ok=not trouble)
+
+
+def box_item(gw, host: str, now: datetime) -> Item:
+    """A pm2 host's machine (its get_host tool): how long since it booted, and whether its start-up tasks ran after
+    that boot. A task that failed, or ran before but not since the boot, needs a look; one never run doesn't."""
+    info = gw.call(f"{host}_get_host", {})
+    tz = local_tz()
+    boot = _when(info.get("boot_time"), tz)
+    text = f"up {_duration((now - boot).total_seconds())} (since {boot:%b %d %H:%M})" if boot else "boot time unknown"
+    tasks, bad = [], False
+    for t in info.get("startup_tasks") or []:
+        stale = t.get("last_run") and t.get("result") not in TASK_WORDS and not t.get("since_boot", True)
+        bad = bad or bool(t.get("failed") or stale)
+        tasks.append(f"{t['task']} " + ("hasn't run since the boot" if stale and not t.get("failed") else task_text(t, tz, "ran")))
+    if tasks:
+        text += "; at start-up: " + ", ".join(tasks)
+    return Item(f"{host} box", text, ok=not bad)
 
 
 RECENT_THREADS = """
@@ -219,8 +285,11 @@ def build(gw=None, host: str | list[str] = "", dsn: str | None = None, policy=No
         ("Gateway", lambda: gateway_item(gw)),
         ("Database", lambda: database_item(dsn)),
     ]
+    pm2 = os.environ.get("OPSAGENT_PM2_HOST", "").strip()
     for h in hosts:
         checks.append((h, lambda h=h: remote_item(gw, h, policy, now)))
+        if h == pm2:  # a pm2 host's machine too: uptime, and whether its start-up tasks ran
+            checks.append((f"{h} box", lambda h=h: box_item(gw, h, now)))
     if dsn:
         checks.append(("Last 24 h", lambda: runs_item(recent_runs(dsn, now - timedelta(hours=24)))))
     checks.append(("Model", lambda: model_item(probe or model_probe)))

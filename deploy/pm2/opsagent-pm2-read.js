@@ -3,11 +3,13 @@
 //
 // Installed on the pm2 host (Windows or Linux) and pinned to the agent's key in authorized_keys with
 // command="node /path/to/opsagent-pm2-read.js" (docs/pm2-hosts.md), so whatever the agent asks for arrives in
-// SSH_ORIGINAL_COMMAND and only these two requests are answered:
+// SSH_ORIGINAL_COMMAND and only these three requests are answered:
 //
 //   list               every pm2 app: status, restarts, exit code, start time, git origin, error-log activity, and the
 //                      result of a scheduled task named <app>-healthcheck if there is one; plus the apps pm2 has saved
 //                      (pm2 save) so an app that vanished still shows up
+//   host               the machine: when it last booted, and how its start-up scheduled tasks (at boot or sign-in,
+//                      outside \Microsoft\) last ran
 //   logs NAME LINES    the last LINES (1-200) lines of that app's error log, or of its output log if that's empty
 //
 // Environment variables are never sent: pm2 keeps every app's environment in its process list, with whatever secrets
@@ -70,21 +72,34 @@ function fileInfo(p) {
   }
 }
 
-function healthchecks() {
-  // Scheduled tasks named <app>-healthcheck (Windows) and their last result. Read-only: Get-ScheduledTaskInfo.
-  if (!WIN) return {};
-  const ps = "Get-ScheduledTask -TaskName '*-healthcheck' -ErrorAction SilentlyContinue | ForEach-Object { " +
+// Scheduled tasks (Windows) as {name, state, result, last}: read-only, Get-ScheduledTask and Get-ScheduledTaskInfo.
+// `select` is a fixed filter from this file, never anything from the request.
+function scheduledTasks(select) {
+  if (!WIN) return [];
+  const ps = `${select} | ForEach-Object { ` +
     "$i = $_ | Get-ScheduledTaskInfo; [pscustomobject]@{ name = $_.TaskName; state = [string]$_.State; " +
-    "result = $i.LastTaskResult; last = if ($i.LastRunTime) { $i.LastRunTime.ToUniversalTime().ToString('o') } else { $null } } } | ConvertTo-Json -Compress";
+    "result = $i.LastTaskResult; last = if ($i.LastRunTime -and $i.LastRunTime.Year -gt 2000) { $i.LastRunTime.ToUniversalTime().ToString('o') } else { $null } } } | ConvertTo-Json -Compress";
   try {
     const raw = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', "$ProgressPreference='SilentlyContinue'; " + ps],
       { encoding: 'utf8', timeout: 20000, windowsHide: true }).trim();
-    if (!raw) return {};
-    const tasks = [].concat(JSON.parse(raw));
-    return Object.fromEntries(tasks.map((t) => [t.name.replace(/-healthcheck$/, ''), t]));
+    return raw ? [].concat(JSON.parse(raw)) : [];
   } catch {
-    return {};
+    return [];
   }
+}
+
+function healthchecks() {
+  // Scheduled tasks named <app>-healthcheck and their last result
+  const tasks = scheduledTasks("Get-ScheduledTask -TaskName '*-healthcheck' -ErrorAction SilentlyContinue");
+  return Object.fromEntries(tasks.map((t) => [t.name.replace(/-healthcheck$/, ''), t]));
+}
+
+function startupTasks() {
+  // The tasks that run when the machine starts or someone signs in (pm2 resurrect, a screen lock...), outside
+  // Windows' own \Microsoft\ folder: did they run after the last boot, and how did they finish
+  return scheduledTasks("Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskPath -notlike '\\Microsoft\\*' -and " +
+    "($_.Triggers | Where-Object { $_.CimClass.CimClassName -in 'MSFT_TaskLogonTrigger','MSFT_TaskBootTrigger' }) } | Select-Object -First 10")
+    .map((t) => ({ task: t.name, state: t.state, result: t.result, last_run: t.last }));
 }
 
 function app(p, checks) {
@@ -136,6 +151,9 @@ if (args[0] === 'list' && args.length === 1) {
   }
   const checks = healthchecks();
   out({ now, daemon: true, apps: list.map((p) => app(p, checks)), saved: saved() });
+} else if (args[0] === 'host' && args.length === 1) {
+  // The machine, not pm2: when it last booted, and its start-up tasks. Never calls pm2.
+  out({ now, boot: Math.round(now - os.uptime() * 1000), startup_tasks: startupTasks() });
 } else if (args[0] === 'logs' && args.length === 3 && NAME.test(args[1]) && /^\d{1,3}$/.test(args[2])) {
   const lines = Math.max(1, Math.min(200, parseInt(args[2], 10)));
   if (!daemonRunning()) out({ name: args[1], source: 'none', lines: [] });
@@ -152,5 +170,5 @@ if (args[0] === 'list' && args.length === 1) {
   if (err.length) out({ name: p.name, source: 'error log', lines: err });
   out({ name: p.name, source: 'output log', lines: tail(e.pm_out_log_path, lines) });
 } else {
-  fail('only "list" and "logs NAME LINES" are answered here');
+  fail('only "list", "host" and "logs NAME LINES" are answered here');
 }
