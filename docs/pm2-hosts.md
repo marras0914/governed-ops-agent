@@ -10,24 +10,33 @@ the app is a git checkout, and nothing on the host is ever changed.
 ```
 watcher-pm2 ──> gateway (Cordon) ──> pm2-ops (read tools only) ──ssh──> pm2 host
                                                                         └─ authorized_keys pins the key to
-                                                                           opsagent-pm2-read.js: "list", "logs NAME N"
+                                                                           opsagent-pm2-read.js: "list", "host", "logs NAME N"
 ```
 
 - **`deploy/pm2/opsagent-pm2-read.js`** runs on the host. It is the only thing the agent's key may run there: the key
   is pinned to it with `command="..."` in `authorized_keys`, so the agent can't get a shell, forward ports or run pm2
-  itself. It answers two requests and refuses everything else:
+  itself. It answers three requests and refuses everything else:
   - `list`: every pm2 app (status, restarts, exit code, start time, the git origin and commit pm2 recorded, when the
     error log was last written) plus the apps saved with `pm2 save`, and on Windows the last result of a scheduled
     task named `<app>-healthcheck`;
+  - `host`: when the machine last booted, and on Windows its start-up scheduled tasks (a boot or sign-in trigger,
+    outside `\Microsoft\`; at most 10): when each last ran and its result. It doesn't call pm2;
   - `logs NAME N`: the app's last N (at most 200) error-log lines, or output-log lines if the error log is empty.
 
   It never sends environment variables: pm2 keeps each app's environment, secrets and all, in its process list, so the
   script copies out named fields only. If the pm2 daemon isn't running it says so without calling pm2, because any pm2
   command would start a new, empty daemon.
-- **`opsagent.mcp_server.pm2_ops`** runs inside the gateway. It has three read tools, named like a read-only Docker
-  host's (`<host>_list_containers`, `<host>_get_container`, `<host>_get_logs`), and no write tools.
-- **`watcher-pm2`** (compose profile `pm2`) runs `opsagent watch --pm2` every minute. The daily card gets a line for
-  the host and `opsagent doctor` a `pm2 host` line.
+- **`opsagent.mcp_server.pm2_ops`** runs inside the gateway. It has the three read tools a read-only Docker host has
+  (`<host>_list_containers`, `<host>_get_container`, `<host>_get_logs`), plus `<host>_get_host` (the `host` request),
+  and no write tools.
+- **`watcher-pm2`** (compose profile `pm2`) runs `opsagent watch --pm2` every minute. `opsagent doctor` gets a
+  `pm2 host` line, and the daily card gets the host's summary with one line per app (uptime, restarts, its
+  healthcheck's last result) and a `<host> box` line: how long since the machine booted and whether its start-up tasks
+  ran after that boot. A start-up task that failed, or that ran before but not since the boot, makes it need a look; one
+  that has never run doesn't.
+
+The `host` request is new since the first version of the script: after updating the agent, copy the script to the
+host again (same path), or the box line says it couldn't check.
 
 ## What counts as trouble
 

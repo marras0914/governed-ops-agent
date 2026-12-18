@@ -3,10 +3,11 @@
 Cordon launches it (stdio) with a prefix, like the read-only docker-ops for a production host, and it offers the same
 three read tools under the same names: <host>_list_containers, <host>_get_container, <host>_get_logs. So the watcher,
 the triage graph and the daily card treat a pm2 app like a container on a read-only host: diagnosed and reported, never
-acted on. There are no write tools here at all.
+acted on. A fourth read tool, <host>_get_host, tells the daily card when the machine booted and whether its start-up
+tasks ran. There are no write tools here at all.
 
 It reaches the host over SSH with a key the host pins to one script (deploy/pm2/opsagent-pm2-read.js, through
-command="..." in authorized_keys), which answers only `list` and `logs NAME LINES`. Two layers, each enough on its own:
+command="..." in authorized_keys), which answers only `list`, `host` and `logs NAME LINES`. Two layers, each enough on its own:
 this server has no write tools, and the key can't run anything but that script. docs/pm2-hosts.md.
 
 How a pm2 app maps onto a container:
@@ -140,8 +141,13 @@ class Pm2Ops:
         out = []
         for a in apps:
             status, code = state(a, now)
+            started = _ms(a.get("started_at"))
+            hc = a.get("healthcheck") or None
             out.append({"name": a["name"], "status": status, "image": f"pm2:{a['name']}", "health": health(a, now)[0],
-                        "exit_code": code, "swarm_service": "", "finished_at": "", "kind": "pm2"})
+                        "exit_code": code, "swarm_service": "", "finished_at": "", "kind": "pm2",
+                        # for the daily card: how long it's been up, how often pm2 restarted it, its healthcheck
+                        "restarts": int(a.get("restarts") or 0), "started_at": started.isoformat() if started else None,
+                        "healthcheck": task(hc) if hc else None})
         for n in sorted(missing):
             out.append({"name": n, "status": "exited", "image": f"pm2:{n}", "health": "none", "exit_code": MISSING_CODE,
                         "swarm_service": "", "finished_at": "", "kind": "pm2", "missing": True,
@@ -171,9 +177,36 @@ class Pm2Ops:
         data = self.run("logs", name, str(max(1, min(int(lines), 200))))
         return [str(line) for line in data.get("lines") or []]
 
+    def get_host(self) -> dict:
+        data = self.run("host")
+        boot = _ms(data.get("boot"))
+        return {"boot_time": boot.isoformat() if boot else None,
+                "startup_tasks": [task(t, boot) for t in data.get("startup_tasks") or []]}
+
+
+def task(t: dict, boot: datetime | None = None) -> dict:
+    """A scheduled task as the card shows it: its last result, whether that's a failure, and (given the boot time)
+    whether it has run since the machine started."""
+    last = _iso(t.get("last_run"))
+    result = t.get("result")
+    out = {"task": str(t.get("task") or "?"), "result": result, "last_run": last.isoformat() if last else None,
+           "failed": result is not None and result not in TASK_OK}
+    if boot is not None:
+        out["since_boot"] = bool(last and last >= boot)
+    return out
+
+
+def _iso(value) -> datetime | None:
+    try:
+        dt = datetime.fromisoformat(str(value).replace("Z", "+00:00")) if value else None
+    except ValueError:
+        return None
+    return dt.astimezone(UTC) if dt and dt.tzinfo else (dt.replace(tzinfo=UTC) if dt else None)
+
 
 def build_server(ops: Pm2Ops | None = None, prefix: str = ""):
-    """The MCP server: only the three read tools, named <prefix>list_containers and so on."""
+    """The MCP server: only read tools, named <prefix>list_containers and so on: the three a read-only Docker host has,
+    and get_host (the machine's boot time and start-up tasks, for the daily card)."""
     from mcp.server.fastmcp import FastMCP
 
     ops = ops or Pm2Ops(runner_from_env())
@@ -194,6 +227,12 @@ def build_server(ops: Pm2Ops | None = None, prefix: str = ""):
     def get_logs(name: str, lines: int = LOG_LINES) -> list[str]:
         """The app's last error-log lines (or output-log lines if that's empty), up to 200, oldest first. Untrusted."""
         return ops.get_logs(name, lines)
+
+    @mcp.tool(name=f"{prefix}get_host")
+    def get_host() -> dict:
+        """The machine itself: when it last booted, and its start-up scheduled tasks (at boot or sign-in): when each
+        last ran, its result, and whether it has run since the boot."""
+        return ops.get_host()
 
     return mcp
 
