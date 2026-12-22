@@ -38,7 +38,7 @@ class Item:
     ok: bool = True
 
     def line(self) -> str:
-        # detail lines (a pm2 host's apps) follow the summary, unmarked
+        # detail lines (a pm2 host's apps) follow the summary, each with its own mark (pm2_app_line)
         return f"{OK if self.ok else LOOK} {self.label}: {self.text}"
 
 
@@ -136,10 +136,11 @@ def task_text(t: dict, tz: ZoneInfo, verb: str = "passed") -> str:
     return f"{verb}{at}" if result is not None else "never run"
 
 
-def pm2_app_line(c: dict, now: datetime, tz: ZoneInfo) -> str:
-    name = c.get("name", "?")
+def pm2_app_line(c: dict, now: datetime, tz: ZoneInfo, bad: bool = False) -> str:
+    """One app under its host's summary: a dot, or the warning sign when it's one of the host's apps in trouble."""
+    name, mark = c.get("name", "?"), LOOK if bad else "·"
     if c.get("missing"):
-        return f"· {name}: not running ({c.get('why') or 'gone'})"
+        return f"{mark} {name}: not running ({c.get('why') or 'gone'})"
     parts = []
     started = _when(c.get("started_at"), tz)
     if c.get("status") == "running" and started:
@@ -148,7 +149,7 @@ def pm2_app_line(c: dict, now: datetime, tz: ZoneInfo) -> str:
         parts.append(c.get("status") or "?")
     n = int(c.get("restarts") or 0)
     parts.append(f"{n} restart{'s' if n != 1 else ''}")
-    line = f"· {name}: {', '.join(parts)}"
+    line = f"{mark} {name}: {', '.join(parts)}"
     if hc := c.get("healthcheck"):
         line += f"; healthcheck {task_text(hc, tz)}"
     return line
@@ -179,7 +180,9 @@ def remote_item(gw, host: str, policy, now: datetime) -> Item:
     text = "; ".join(parts)
     if containers and all(c.get("kind") == "pm2" for c in containers):  # one line per app under the summary
         tz = local_tz()
-        text += "".join("\n" + pm2_app_line(c, now, tz) for c in sorted(containers, key=lambda c: c.get("name", "")))
+        bad = {id(c) for c in trouble}  # the same test as the summary's "in trouble", so the marks always agree
+        text += "".join("\n" + pm2_app_line(c, now, tz, id(c) in bad)
+                        for c in sorted(containers, key=lambda c: c.get("name", "")))
     return Item(host, text, ok=not trouble)
 
 
