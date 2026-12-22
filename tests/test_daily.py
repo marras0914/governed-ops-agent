@@ -97,11 +97,11 @@ def card(tmp_path, monkeypatch, gw, probe=lambda: "bedrock:some-model", **kw):
 def test_all_good(tmp_path, monkeypatch):
     text = card(tmp_path, monkeypatch, FakeGateway(HEALTHY))
     lines = text.split("\n\n")
-    assert lines[0] == "prod daily status: all good"
-    assert lines[1] == "Runner: up 2 d 7 h; disk 41% used; memory 2.4 of 3.6 GB available"
-    assert lines[2] == "Gateway: answers (4 tools)"
-    assert "prod: 3 containers, 2 watched (acme/*): 1 running; 1 stopped cleanly; none in trouble" in lines
-    assert any(s.startswith("Model: bedrock:some-model answered in ") for s in lines)
+    assert lines[0] == "✅ All good · prod daily status"
+    assert lines[1] == "✅ Runner: up 2 d 7 h; disk 41% used; memory 2.4 of 3.6 GB available"
+    assert lines[2] == "✅ Gateway: answers (4 tools)"
+    assert "✅ prod: 3 containers, 2 watched (acme/*): 1 running; 1 stopped cleanly; none in trouble" in lines
+    assert any(s.startswith("✅ Model: bedrock:some-model answered in ") for s in lines)
     assert lines[-1] == "Read-only: this report changed nothing."
     assert "other" not in text, "a container outside watch_images isn't reported"
 
@@ -113,17 +113,26 @@ def test_problems_are_counted_in_the_title_and_named(tmp_path, monkeypatch):
         raise TimeoutError()
 
     text = card(tmp_path, monkeypatch, FakeGateway(bad), probe=no_model)
-    assert text.startswith("prod daily status: 2 things need a look")
-    assert "in trouble: billing (restarting) (needs a look)" in text
-    assert "Model: no model answered (TimeoutError); alerts go out with plain explanations (needs a look)" in text
+    lines = text.split("\n\n")
+    assert lines[0] == "⚠️ 2 things need a look · prod daily status"
+    assert lines[1].startswith("⚠️ prod: ") and lines[1].endswith("in trouble: billing (restarting)"), "problems first"
+    assert lines[2] == "⚠️ Model: no model answered (TimeoutError); alerts go out with plain explanations"
+    assert lines[3].startswith("✅ Runner: "), "then what's fine, in the usual order"
+
+
+def test_one_problem_reads_as_one_thing(tmp_path, monkeypatch):
+    def no_model():
+        raise TimeoutError()
+
+    assert card(tmp_path, monkeypatch, FakeGateway(HEALTHY), probe=no_model).startswith("⚠️ 1 thing needs a look · ")
 
 
 def test_a_failing_check_does_not_stop_the_card(tmp_path, monkeypatch):
     text = card(tmp_path, monkeypatch, FakeGateway(down=True))
-    assert text.startswith("prod daily status: 2 things need a look")
-    assert "Gateway: couldn't check (ConnectionError) (needs a look)" in text
-    assert "prod: couldn't check (ConnectionError) (needs a look)" in text
-    assert "Runner: up" in text and "Model: bedrock:some-model" in text
+    assert text.startswith("⚠️ 2 things need a look · prod daily status")
+    assert "⚠️ Gateway: couldn't check (ConnectionError)" in text
+    assert "⚠️ prod: couldn't check (ConnectionError)" in text
+    assert "✅ Runner: up" in text and "✅ Model: bedrock:some-model" in text
 
 
 def test_low_memory_or_full_disk_needs_a_look(tmp_path, monkeypatch):
@@ -132,17 +141,17 @@ def test_low_memory_or_full_disk_needs_a_look(tmp_path, monkeypatch):
     assert not daily.runner(fake_proc(tmp_path, avail_kb=200_000), os.getcwd()).ok
     monkeypatch.setattr(daily.shutil, "disk_usage", lambda root: SimpleNamespace(total=100, used=95, free=5))
     item = daily.runner(fake_proc(tmp_path), os.getcwd())
-    assert not item.ok and item.line().endswith("disk 95% used; memory 2.4 of 3.6 GB available (needs a look)")
+    assert not item.ok and item.line().startswith("⚠️ Runner: ") and item.line().endswith("disk 95% used; memory 2.4 of 3.6 GB available")
 
 
 def test_the_last_day_lists_live_incidents_and_counts_tests_apart():
     live = {"live": True, "host": "prod", "container": "billing", "category": "crash_loop", "proposal": "restart",
             "status": "done"}
     test = {"live": False, "container": "your-app", "category": "crash_loop", "proposal": "rollback", "status": "done"}
-    assert runs_item([]).line() == "Last 24 h: quiet, no incidents"
-    assert runs_item([test]).line() == "Last 24 h: quiet, no incidents (and 1 test run)"
+    assert runs_item([]).line() == "✅ Last 24 h: quiet, no incidents"
+    assert runs_item([test]).line() == "✅ Last 24 h: quiet, no incidents (and 1 test run)"
     item = runs_item([live, test])
-    assert item.ok and item.line() == ("Last 24 h: 1 incident (and 1 test run): prod: billing, crash loop, "
+    assert item.ok and item.line() == ("✅ Last 24 h: 1 incident (and 1 test run): prod: billing, crash loop, "
                                        "proposal restart, done")
     assert not runs_item([{**live, "status": "waiting for approval"}]).ok
 

@@ -287,7 +287,9 @@ def test_the_daily_card_counts_pm2_apps(tmp_path, monkeypatch):
 
     item = daily.remote_item(Gw(), "jobs", Policy(watch_images=["acme/*"]), NOW)
     assert item.text.splitlines()[0] == "3 pm2 apps: 1 running; in trouble: b (exited), c (not running)" and not item.ok
-    assert item.line().splitlines()[0].endswith("(needs a look)"), "the flag goes on the summary, not the last app"
+    first, *apps = item.line().splitlines()
+    assert first.startswith("⚠️ jobs: ")
+    assert [a.split(":")[0] for a in apps] == ["· a", "⚠️ b", "⚠️ c"], "the apps in trouble are flagged, the rest aren't"
 
 
 def test_the_daily_card_has_a_line_per_pm2_app_with_uptime_restarts_and_healthcheck(monkeypatch):
@@ -305,9 +307,9 @@ def test_the_daily_card_has_a_line_per_pm2_app_with_uptime_restarts_and_healthch
 
     lines = daily.remote_item(Gw(), "jobs", Policy(), NOW).text.splitlines()
     assert lines[1:] == ["· a: up 2 d 3 h, 1 restart; healthcheck passed Dec 17 17:00",
-                         "· b: up 7 d 0 h, 0 restarts; healthcheck failed Dec 17 17:30 (result 0x2)",
+                         "⚠️ b: up 7 d 0 h, 0 restarts; healthcheck failed Dec 17 17:30 (result 0x2)",
                          "· c: up 7 d 0 h, 0 restarts; healthcheck never run",
-                         "· d: not running (saved in pm2 but not running)"]
+                         "⚠️ d: not running (saved in pm2 but not running)"]
 
 
 def test_get_host_says_whether_the_start_up_tasks_ran_since_the_boot():

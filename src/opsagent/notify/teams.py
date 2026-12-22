@@ -95,7 +95,7 @@ def report_card(text: str, pr: dict | None = None) -> dict:
     """A report is the same text Telegram gets: its first line is the title, blank lines separate paragraphs. `pr`
     (the Teams bot, for a live run with a patch) adds the Open draft PR button."""
     title, _, rest = text.strip().partition("\n")
-    msg = card(title, rest.split("\n\n"))
+    msg = card(title, rest.split("\n\n"), attention=title.startswith("⚠️"))  # the daily card's "needs a look"
     if pr:
         msg["attachments"][0]["content"]["actions"] = [open_pr_action(pr)]
     return msg

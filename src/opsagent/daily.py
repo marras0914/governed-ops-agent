@@ -28,6 +28,7 @@ DEFAULT_TZ = "America/Chicago"
 PROBE_TIMEOUT = 90  # seconds; the chain tries the local model first, then the cloud fallbacks
 DISK_WARN = 90  # % used
 MEM_WARN = 10  # % available
+OK, LOOK = "✅", "⚠️"  # the mark on the title and on every line, so the card reads at a glance
 
 
 @dataclass
@@ -37,8 +38,8 @@ class Item:
     ok: bool = True
 
     def line(self) -> str:
-        head, sep, rest = self.text.partition("\n")  # detail lines (a pm2 host's apps) follow the summary
-        return f"{self.label}: {head}" + ("" if self.ok else " (needs a look)") + sep + rest
+        # detail lines (a pm2 host's apps) follow the summary, each with its own mark (pm2_app_line)
+        return f"{OK if self.ok else LOOK} {self.label}: {self.text}"
 
 
 # ---- when ----
@@ -135,10 +136,11 @@ def task_text(t: dict, tz: ZoneInfo, verb: str = "passed") -> str:
     return f"{verb}{at}" if result is not None else "never run"
 
 
-def pm2_app_line(c: dict, now: datetime, tz: ZoneInfo) -> str:
-    name = c.get("name", "?")
+def pm2_app_line(c: dict, now: datetime, tz: ZoneInfo, bad: bool = False) -> str:
+    """One app under its host's summary: a dot, or the warning sign when it's one of the host's apps in trouble."""
+    name, mark = c.get("name", "?"), LOOK if bad else "·"
     if c.get("missing"):
-        return f"· {name}: not running ({c.get('why') or 'gone'})"
+        return f"{mark} {name}: not running ({c.get('why') or 'gone'})"
     parts = []
     started = _when(c.get("started_at"), tz)
     if c.get("status") == "running" and started:
@@ -147,7 +149,7 @@ def pm2_app_line(c: dict, now: datetime, tz: ZoneInfo) -> str:
         parts.append(c.get("status") or "?")
     n = int(c.get("restarts") or 0)
     parts.append(f"{n} restart{'s' if n != 1 else ''}")
-    line = f"· {name}: {', '.join(parts)}"
+    line = f"{mark} {name}: {', '.join(parts)}"
     if hc := c.get("healthcheck"):
         line += f"; healthcheck {task_text(hc, tz)}"
     return line
@@ -178,7 +180,9 @@ def remote_item(gw, host: str, policy, now: datetime) -> Item:
     text = "; ".join(parts)
     if containers and all(c.get("kind") == "pm2" for c in containers):  # one line per app under the summary
         tz = local_tz()
-        text += "".join("\n" + pm2_app_line(c, now, tz) for c in sorted(containers, key=lambda c: c.get("name", "")))
+        bad = {id(c) for c in trouble}  # the same test as the summary's "in trouble", so the marks always agree
+        text += "".join("\n" + pm2_app_line(c, now, tz, id(c) in bad)
+                        for c in sorted(containers, key=lambda c: c.get("name", "")))
     return Item(host, text, ok=not trouble)
 
 
@@ -268,9 +272,13 @@ def safely(label: str, fn: Callable[[], Item | None]) -> Item | None:
 
 
 def status_text(items: list[Item], host_label: str) -> str:
-    bad = sum(not i.ok for i in items)
-    title = f"{host_label} daily status: " + ("all good" if not bad else f"{bad} thing{'s' if bad != 1 else ''} need a look")
-    return title + "\n\n" + "\n\n".join(i.line() for i in items) + "\n\nRead-only: this report changed nothing."
+    """The verdict first, then what needs a look, then everything that's fine: a glance at the top is enough."""
+    bad = [i for i in items if not i.ok]
+    verdict = (f"{LOOK} {len(bad)} thing{'s need' if len(bad) != 1 else ' needs'} a look" if bad
+               else f"{OK} All good")
+    title = f"{verdict} · {host_label} daily status"
+    ordered = bad + [i for i in items if i.ok]
+    return title + "\n\n" + "\n\n".join(i.line() for i in ordered) + "\n\nRead-only: this report changed nothing."
 
 
 def build(gw=None, host: str | list[str] = "", dsn: str | None = None, policy=None, probe: Callable[[], str] | None = None,
