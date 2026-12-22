@@ -156,6 +156,16 @@ def test_the_last_day_lists_live_incidents_and_counts_tests_apart():
     assert not runs_item([{**live, "status": "waiting for approval"}]).ok
 
 
+def test_a_run_that_found_its_container_healthy_is_not_an_incident():
+    fine = {"live": True, "host": "prod", "container": "web", "category": "healthy", "proposal": None, "status": "done"}
+    live = {"live": True, "host": "prod", "container": "billing", "category": "crash_loop", "proposal": "restart",
+            "status": "done"}
+    assert runs_item([fine]).line() == "✅ Last 24 h: quiet, no incidents; 1 run found nothing wrong (prod: web)"
+    assert runs_item([live, fine, {**fine, "container": "api"}]).line() == (
+        "✅ Last 24 h: 1 incident: prod: billing, crash loop, proposal restart, done. "
+        "2 runs found nothing wrong (prod: web, prod: api)")
+
+
 def test_the_model_probe_carries_no_container_data(monkeypatch):
     seen = []
 

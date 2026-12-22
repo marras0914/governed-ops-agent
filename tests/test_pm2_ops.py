@@ -312,6 +312,17 @@ def test_the_daily_card_has_a_line_per_pm2_app_with_uptime_restarts_and_healthch
                          "⚠️ d: not running (saved in pm2 but not running)"]
 
 
+def test_a_good_day_leaves_out_the_app_lines():
+    from opsagent import daily
+
+    class Gw:
+        def call(self, tool, args):
+            return ops([app("a"), app("b", restarts=2)]).list_containers()
+
+    item = daily.remote_item(Gw(), "jobs", Policy(), NOW)
+    assert item.ok and item.text == "2 pm2 apps: 2 running; none in trouble", "the summary alone"
+
+
 def test_get_host_says_whether_the_start_up_tasks_ran_since_the_boot():
     boot = NOW - timedelta(days=3)
     host = {"now": MS(NOW), "boot": MS(boot), "startup_tasks": [
