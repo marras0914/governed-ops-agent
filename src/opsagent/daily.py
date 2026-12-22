@@ -1,8 +1,8 @@
 """`opsagent daily`: one status card a day in the chat channel, so a quiet channel means "all good", not "broken".
 
 The card covers the runner (uptime, disk, memory), the stack (gateway, database), the read-only host if there is one
-(its watched containers), a pm2 host if there is one (each app's uptime, restarts and healthcheck; the machine's
-uptime and whether its start-up tasks ran), the runs of the last 24 hours, and the model chain (a one-line probe that sends no
+(its watched containers), a pm2 host if there is one (when an app is in trouble, each app's uptime, restarts and
+healthcheck; the machine's uptime and whether its start-up tasks ran), the runs of the last 24 hours, and the model chain (a one-line probe that sends no
 container data). Every item is best effort: one that can't be checked becomes a line that says so, and the card still
 goes out. Only reads; nothing is restarted. No secrets, URLs or log lines go in the card.
 
@@ -178,7 +178,8 @@ def remote_item(gw, host: str, policy, now: datetime) -> Item:
     else:
         parts.append("none in trouble")
     text = "; ".join(parts)
-    if containers and all(c.get("kind") == "pm2" for c in containers):  # one line per app under the summary
+    # one line per app under the summary, only when one is in trouble: on a good day the summary says it all
+    if trouble and all(c.get("kind") == "pm2" for c in containers):
         tz = local_tz()
         bad = {id(c) for c in trouble}  # the same test as the summary's "in trouble", so the marks always agree
         text += "".join("\n" + pm2_app_line(c, now, tz, id(c) in bad)
@@ -225,19 +226,28 @@ def recent_runs(dsn: str, since: datetime) -> list[dict]:
 
 
 def runs_item(summaries: list[dict]) -> Item:
+    """The last day's live runs. A run that found its container healthy isn't an incident: it's listed apart, as a
+    run that found nothing wrong."""
     live = [s for s in summaries if s.get("live")]
     tests = len(summaries) - len(live)
     extra = f" (and {tests} test run{'s' if tests != 1 else ''})" if tests else ""
-    if not live:
-        return Item("Last 24 h", f"quiet, no incidents{extra}")
-    lines = []
-    for s in live:
-        where = f"{s['host']}: " if s.get("host") else ""
-        lines.append(f"{where}{s['container']}, {(s.get('category') or '?').replace('_', ' ')}, "
-                     f"proposal {s.get('proposal') or 'none'}, {s.get('status')}")
+
+    def where(s: dict) -> str:
+        return f"{s['host']}: {s['container']}" if s.get("host") else s["container"]
+
+    incidents = [s for s in live if s.get("category") != "healthy"]
+    fine = [s for s in live if s.get("category") == "healthy"]
+    if incidents:
+        text = f"{len(incidents)} incident{'s' if len(incidents) != 1 else ''}{extra}: " + "; ".join(
+            f"{where(s)}, {(s.get('category') or '?').replace('_', ' ')}, proposal {s.get('proposal') or 'none'}, "
+            f"{s.get('status')}" for s in incidents)
+    else:
+        text = f"quiet, no incidents{extra}"
+    if fine:
+        text += (f"{'.' if incidents else ';'} {len(fine)} run{'s' if len(fine) != 1 else ''} found nothing wrong "
+                 f"({', '.join(where(s) for s in fine)})")
     open_ = [s for s in live if s.get("status") in ("waiting for approval", "stopped")]
-    return Item("Last 24 h", f"{len(live)} incident{'s' if len(live) != 1 else ''}{extra}: " + "; ".join(lines),
-                ok=not open_)
+    return Item("Last 24 h", text, ok=not open_)
 
 
 def model_probe(timeout: float = PROBE_TIMEOUT) -> str:
