@@ -28,6 +28,7 @@ DEFAULT_TZ = "America/Chicago"
 PROBE_TIMEOUT = 90  # seconds; the chain tries the local model first, then the cloud fallbacks
 DISK_WARN = 90  # % used
 MEM_WARN = 10  # % available
+OK, LOOK = "✅", "⚠️"  # the mark on the title and on every line, so the card reads at a glance
 
 
 @dataclass
@@ -37,8 +38,8 @@ class Item:
     ok: bool = True
 
     def line(self) -> str:
-        head, sep, rest = self.text.partition("\n")  # detail lines (a pm2 host's apps) follow the summary
-        return f"{self.label}: {head}" + ("" if self.ok else " (needs a look)") + sep + rest
+        # detail lines (a pm2 host's apps) follow the summary, unmarked
+        return f"{OK if self.ok else LOOK} {self.label}: {self.text}"
 
 
 # ---- when ----
@@ -268,9 +269,13 @@ def safely(label: str, fn: Callable[[], Item | None]) -> Item | None:
 
 
 def status_text(items: list[Item], host_label: str) -> str:
-    bad = sum(not i.ok for i in items)
-    title = f"{host_label} daily status: " + ("all good" if not bad else f"{bad} thing{'s' if bad != 1 else ''} need a look")
-    return title + "\n\n" + "\n\n".join(i.line() for i in items) + "\n\nRead-only: this report changed nothing."
+    """The verdict first, then what needs a look, then everything that's fine: a glance at the top is enough."""
+    bad = [i for i in items if not i.ok]
+    verdict = (f"{LOOK} {len(bad)} thing{'s need' if len(bad) != 1 else ' needs'} a look" if bad
+               else f"{OK} All good")
+    title = f"{verdict} · {host_label} daily status"
+    ordered = bad + [i for i in items if i.ok]
+    return title + "\n\n" + "\n\n".join(i.line() for i in ordered) + "\n\nRead-only: this report changed nothing."
 
 
 def build(gw=None, host: str | list[str] = "", dsn: str | None = None, policy=None, probe: Callable[[], str] | None = None,

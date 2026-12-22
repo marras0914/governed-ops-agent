@@ -287,7 +287,8 @@ def test_the_daily_card_counts_pm2_apps(tmp_path, monkeypatch):
 
     item = daily.remote_item(Gw(), "jobs", Policy(watch_images=["acme/*"]), NOW)
     assert item.text.splitlines()[0] == "3 pm2 apps: 1 running; in trouble: b (exited), c (not running)" and not item.ok
-    assert item.line().splitlines()[0].endswith("(needs a look)"), "the flag goes on the summary, not the last app"
+    first, *apps = item.line().splitlines()
+    assert first.startswith("⚠️ jobs: ") and not any("⚠️" in a for a in apps), "the flag goes on the summary, not an app"
 
 
 def test_the_daily_card_has_a_line_per_pm2_app_with_uptime_restarts_and_healthcheck(monkeypatch):
