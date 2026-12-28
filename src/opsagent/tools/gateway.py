@@ -152,7 +152,7 @@ class GatewayReader:
 
     def inspect(self, name: str) -> ContainerFacts:
         facts = self.gw.call(f"{self.prefix}get_container", {"name": name})
-        if facts.get("exists") is False:
+        if facts.get("exists") is False or facts.get("logs_before_start"):  # nothing in the logs about now
             return ContainerFacts.model_validate(facts)
         return ContainerFacts.model_validate({**facts, "logs": self.gw.call(f"{self.prefix}get_logs", {"name": name, "lines": 50})})
 

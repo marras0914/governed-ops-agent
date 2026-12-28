@@ -51,6 +51,9 @@ class ContainerFacts(BaseModel):
     created_at: datetime | None = None  # when the container was last (re)created
     observed_at: datetime | None = None
     logs: list[str] = Field(default_factory=list)  # the last lines, oldest first; untrusted text
+    # The reader knows every log line predates the current run (a pm2 app's error log, not written since it started):
+    # they can't explain what's wrong now, so they're not read at all
+    logs_before_start: bool = False
     # Where the image was built from, from its labels (sources.py); "" when the image doesn't say.
     source_repo: str = ""  # the repository URL, without any user name or password
     source_commit: str = ""  # the exact commit

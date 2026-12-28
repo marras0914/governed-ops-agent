@@ -15,6 +15,7 @@ from opsagent.mcp_server import pm2_ops
 from opsagent.mcp_server.pm2_ops import Pm2Error, Pm2Ops, https_repo
 from opsagent.rules import Policy, classify
 from opsagent.state import ContainerFacts
+from opsagent.tools.gateway import GatewayReader
 from opsagent.watch import check, in_trouble
 
 NOW = datetime(2026, 12, 17, 18, 0, tzinfo=UTC)
@@ -266,11 +267,29 @@ def test_the_watcher_reports_a_vanished_app_and_ignores_the_docker_image_filter(
 def test_the_watcher_reports_a_failed_healthcheck_with_its_logs(monkeypatch):
     sent = fake_notifier(monkeypatch)
     hc = {"task": "pricing-healthcheck", "state": "Ready", "result": 1, "last_run": "2026-12-17T17:50:00Z"}
-    gw = Pm2Gateway(ops([app(healthcheck=hc)], logs=["Error: connect ETIMEDOUT 10.0.0.1:587"]))
+    written = {"size": 300, "mtime": MS(NOW - timedelta(days=1))}  # since its start a week ago
+    gw = Pm2Gateway(ops([app(healthcheck=hc, error_log=written)], logs=["Error: connect ETIMEDOUT 10.0.0.1:587"]))
     out = check(gw, explain_factory=lambda: plain, now=NOW, log=lambda m: None, host="jobs")
     assert out[0]["category"] == "unhealthy" and out[0]["thread"] == "triage/jobs/pricing/2026-12-17"
     assert "jobs_get_logs" in gw.calls
     assert "Read-only: nothing was changed" in sent[0]
+
+
+def test_logs_from_before_the_last_start_are_not_read():
+    """An app up 10 days whose error log still ends in an old heap crash (pm2 never trims it), and whose healthcheck
+    failed today: the crash is from an earlier run, so it isn't out of memory, and the logs are left out."""
+    hc = {"task": "pricing-healthcheck", "state": "Ready", "result": 1, "last_run": "2026-12-17T16:05:00Z"}
+    start = MS(NOW - timedelta(days=10))
+    stale = app(healthcheck=hc, started_at=start, error_log={"size": 9000, "mtime": start + 20_000})  # start-up warnings
+    gw = Pm2Gateway(ops([stale], logs=["FATAL ERROR: Allocation failed - JavaScript heap out of memory",
+                                       "SyntaxError: Invalid or unexpected token"]))
+    facts = GatewayReader(gw, "jobs").inspect("pricing")
+    assert facts.logs_before_start and facts.logs == [] and "jobs_get_logs" not in gw.calls
+    dx = classify(facts, Policy(), NOW)
+    assert dx.category == "unhealthy" and dx.signatures == []
+    assert "its logs are all from before its last start, so they were left out" in dx.evidence
+    assert not pm2_ops.logs_before_start(app(started_at=start, error_log={"size": 0, "mtime": start})), \
+        "an empty error log means the read script sends the output log instead, which may be current"
 
 
 def test_the_daily_card_counts_pm2_apps(tmp_path, monkeypatch):
