@@ -292,6 +292,23 @@ def test_logs_from_before_the_last_start_are_not_read():
         "an empty error log means the read script sends the output log instead, which may be current"
 
 
+def test_a_failed_healthcheck_on_a_running_app_goes_to_a_person_not_a_restart(monkeypatch):
+    sent = fake_notifier(monkeypatch)
+    hc = {"task": "pricing-healthcheck", "state": "Ready", "result": 1, "last_run": "2026-12-17T16:05:00Z"}
+    start = MS(NOW - timedelta(days=10))
+    gw = Pm2Gateway(ops([app(healthcheck=hc, started_at=start, error_log={"size": 9000, "mtime": start})]))
+    s = check(gw, explain_factory=lambda: plain, now=NOW, log=lambda m: None, host="jobs")[0]
+    assert s["category"] == "unhealthy" and s["proposal"] == "escalate"
+    assert "a person should look" in sent[0].lower() and "running but its healthcheck failed" in sent[0], sent[0]
+
+    # an app that keeps writing errors is still a restart candidate: that's the process, not the healthcheck
+    noisy = app(started_at=start, error_log={"size": 9000, "mtime": MS(NOW - timedelta(minutes=3))})
+    facts = GatewayReader(Pm2Gateway(ops([noisy], logs=["something failed"])), "jobs").inspect("pricing")
+    from opsagent.rules import decide
+    from opsagent.state import Incident
+    assert decide(Incident(container="pricing"), classify(facts, Policy(), NOW), facts, Policy()).action == "restart"
+
+
 def test_the_daily_card_counts_pm2_apps(tmp_path, monkeypatch):
     from opsagent import daily
 

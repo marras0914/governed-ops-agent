@@ -143,6 +143,14 @@ def is_protected(container: str, policy: Policy = DEFAULT_POLICY) -> bool:
     return any(fnmatch(container.lower(), p) for p in policy.protected)
 
 
+def is_failed_healthcheck(facts: ContainerFacts) -> bool:
+    """A running pm2 app whose <app>-healthcheck scheduled task failed (pm2_ops.health's wording). The process is up;
+    the task tests something else, often the job's work (did its input arrive: some don't on holidays), which a
+    restart doesn't change."""
+    return (facts.image.startswith("pm2:") and facts.status == "running"
+            and facts.health_detail.startswith("its scheduled task"))
+
+
 def decide(incident: Incident, dx: Diagnosis, facts: ContainerFacts, policy: Policy = DEFAULT_POLICY) -> Proposal:
     """The smallest safe proposal. Anything the agent can't fix safely goes to a person."""
     kinds = {KIND[s] for s in dx.signatures}
@@ -167,6 +175,9 @@ def decide(incident: Incident, dx: Diagnosis, facts: ContainerFacts, policy: Pol
     if dx.category is Category.EXITED_ERROR and facts.exit_code in STOPPED_BY_SIGNAL:
         return Proposal(action=Action.ESCALATE, reason=f"It was stopped ({STOPPED_BY_SIGNAL[facts.exit_code]}), probably on purpose; "
                                                        "starting it again is a person's call.")
+    if dx.category is Category.UNHEALTHY and is_failed_healthcheck(facts):
+        return Proposal(action=Action.ESCALATE, reason="The app is running but its healthcheck failed; a restart won't change what "
+                                                       "the healthcheck tests, so a person should check that.")
     if dx.category in (Category.UNHEALTHY, Category.EXITED_ERROR):
         return Proposal(action=Action.RESTART, reason="Hung or stopped without a recent change or a code error; a restart is the smallest fix.")
     return Proposal(action=Action.ESCALATE, reason="Not a pattern the agent handles; a person should look.")
