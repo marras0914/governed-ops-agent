@@ -169,7 +169,8 @@ def remote_item(gw, host: str, policy, now: datetime) -> Item:
     else:
         scope = f"watched ({', '.join(policy.watch_images)})" if policy.watch_images else "watched (all)"
         parts = [f"{len(containers)} containers, {len(watched)} {scope}: {running} running"]
-    if stopped := len(watched) - running - len(trouble):
+    # in trouble can be running too (unhealthy), so count the stopped ones directly rather than by subtraction
+    if stopped := sum(c.get("status") != "running" and c not in trouble for c in watched):
         parts.append(f"{stopped} stopped cleanly")
     if trouble:
         names = ", ".join(f"{c['name']} ({'not running' if c.get('missing') else c.get('status')}"
