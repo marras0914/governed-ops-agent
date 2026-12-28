@@ -93,6 +93,17 @@ def _ms(value) -> datetime | None:
     return datetime.fromtimestamp(value / 1000, UTC) if isinstance(value, (int, float)) and value > 0 else None
 
 
+START_GRACE = timedelta(minutes=1)  # what an app writes to its error log as it starts (warnings) belongs to the start
+
+
+def logs_before_start(app: dict) -> bool:
+    """Whether the error log hasn't been written since the app last started (start-up warnings aside): then its every
+    line is from an earlier run, a crash weeks ago included, and says nothing about now. pm2 never trims the file."""
+    log = app.get("error_log") or {}
+    written, started = _ms(log.get("mtime")), _ms(app.get("started_at"))
+    return bool(log.get("size") and written and started and written - started <= START_GRACE)
+
+
 def health(app: dict, now: datetime) -> tuple[str, str]:
     """("unhealthy", why) or ("none", "")."""
     hc = app.get("healthcheck") or {}
@@ -102,7 +113,7 @@ def health(app: dict, now: datetime) -> tuple[str, str]:
     written = _ms(log.get("mtime"))
     started = _ms(app.get("started_at"))
     # Right after a start pm2 apps often write a warning or two; that's the start, not an incident.
-    if written and now - written <= ERROR_LOG_WINDOW and not (started and written - started <= timedelta(minutes=1)):
+    if written and now - written <= ERROR_LOG_WINDOW and not (started and written - started <= START_GRACE):
         return "unhealthy", f"it wrote to its error log {max(1, int((now - written).total_seconds() // 60))} min ago"
     return "none", ""
 
@@ -168,6 +179,7 @@ class Pm2Ops:
         return {"exists": True, "status": status, "exit_code": code, "restart_count": int(a.get("restarts") or 0),
                 "health": h, "health_detail": why, "oom_killed": False, "image": f"pm2:{name}", "previous_image": None,
                 "created_at": started.isoformat() if started else None, "observed_at": now.isoformat(),
+                "logs_before_start": logs_before_start(a),
                 "source_repo": https_repo(a.get("repo", "")),
                 "source_commit": c if re.fullmatch(r"[0-9a-f]{7,64}", c := (a.get("commit") or "").lower()) else ""}
 

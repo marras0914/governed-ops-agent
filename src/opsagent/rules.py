@@ -129,6 +129,8 @@ def classify(facts: ContainerFacts, policy: Policy = DEFAULT_POLICY, now: dateti
         ev.insert(0, f"status {facts.status or 'unknown'}, health {facts.health}")
     if sigs:
         ev.append("log signatures: " + ", ".join(sigs))
+    if facts.logs_before_start:
+        ev.append("its logs are all from before its last start, so they were left out")
     return Diagnosis(category=cat, signatures=sigs, recent_change=recent, evidence=ev)
 
 
