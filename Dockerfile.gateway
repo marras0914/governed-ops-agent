@@ -17,4 +17,5 @@ COPY pyproject.toml README.md ./
 COPY src ./src
 RUN pip install --no-cache-dir -e ".[postgres]"
 COPY deploy ./deploy
-ENTRYPOINT ["cordon", "start", "--config", "/app/deploy/cordon.config.js"]
+# Through the supervisor: if a tool server dies, Cordon carries on without it; this exits so Docker restarts it all
+ENTRYPOINT ["python", "-m", "opsagent.gateway_supervisor", "cordon", "start", "--config", "/app/deploy/cordon.config.js"]

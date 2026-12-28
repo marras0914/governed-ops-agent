@@ -312,6 +312,19 @@ def test_the_daily_card_has_a_line_per_pm2_app_with_uptime_restarts_and_healthch
                          "⚠️ d: not running (saved in pm2 but not running)"]
 
 
+def test_a_running_but_unhealthy_app_is_not_counted_as_stopped():
+    from opsagent import daily
+
+    failed = {"task": "b-healthcheck", "state": "Ready", "result": 1, "last_run": "2026-12-17T17:30:00Z"}
+
+    class Gw:
+        def call(self, tool, args):
+            return ops([app("a"), app("b", healthcheck=failed)]).list_containers()
+
+    item = daily.remote_item(Gw(), "jobs", Policy(), NOW)
+    assert item.text.splitlines()[0] == "2 pm2 apps: 2 running; in trouble: b (running, unhealthy)"
+
+
 def test_a_good_day_leaves_out_the_app_lines():
     from opsagent import daily
 
