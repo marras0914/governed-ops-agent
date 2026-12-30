@@ -115,7 +115,7 @@ def model_chain():
 
     # `or`, not a get() default: compose passes unset settings through as empty strings.
     local = ChatOllama(base_url=os.environ.get("OLLAMA_URL") or "http://localhost:11434",
-                       model=os.environ.get("OLLAMA_MODEL") or "hermes-qwen38", temperature=0.2,
+                       model=os.environ.get("OLLAMA_MODEL") or "hermes-qwen4", temperature=0.2,
                        client_kwargs={"timeout": 60})
     names, cloud = [f"ollama:{local.model}"], []
     if os.environ.get("AWS_ACCESS_KEY_ID") and (os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION")):

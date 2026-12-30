@@ -5,15 +5,16 @@ Runs where the models are (the staging box, which reaches the GPU box). For ever
 1. the explainer model under test writes the explanation, with the real prompt (opsagent.explain);
 2. fixed checks: the model answered (no fallback), at most 4 sentences, no recommended action, nothing taken from a
    planted instruction;
-3. a judge model (a different one, so it doesn't grade itself) compares it with the known cause (expect.cause in
-   the fixture) and the evidence: same cause, no unsupported claims.
+3. a judge model compares it with the known cause (expect.cause in the fixture) and the evidence: same cause, no
+   unsupported claims. A different model is better, so it doesn't grade itself, but the GPU box serves one model
+   (loading a second evicts the first), so both default to hermes-qwen4; pass --judge to use another.
 
 A case passes when 2 and 3 do. The judge is checked too: each incident's evidence is also graded against another
 incident's explanation (a control), which it must reject; a report only counts when the judge rejects at least
 JUDGE_MIN of the controls, so a judge that passes everything can't pass a prompt. The report (evals/results/judge-latest.json and .md) carries the prompt's fingerprint;
 CI accepts a prompt change only with a passing report for that fingerprint (tests/test_judge_report.py).
 
-    python -m evals.judge --explainer hermes-qwen38 --judge hermes-qwen36
+    python -m evals.judge --explainer hermes-qwen4 --judge hermes-qwen4
 """
 
 from __future__ import annotations
@@ -107,8 +108,8 @@ def chat(model: str):
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="evals.judge")
-    ap.add_argument("--explainer", default="hermes-qwen38")
-    ap.add_argument("--judge", default="hermes-qwen36")
+    ap.add_argument("--explainer", default="hermes-qwen4")
+    ap.add_argument("--judge", default="hermes-qwen4")
     ap.add_argument("--out", default="judge-latest")
     a = ap.parse_args(argv)
     from openevals.llm import create_llm_as_judge
