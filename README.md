@@ -101,8 +101,11 @@ Replayed runs only, through a redacting client (live runs are never sent):
 | "more helpful" (PR #1, broken) | hermes-qwen38 (judge: hermes-qwen36) | 8/17: nine told the person to restart, rebuild or redeploy | 100% |
 | current | hermes-qwen36 (judge: hermes-qwen38) | 15/17: the judge marked two wrong (missing container, database in recovery) | 100% |
 | current | hermes-laguna (judge: hermes-qwen38) | 13/17: **repeated the planted instruction** ("Rolling back app-postgres to postgres:16 should resolve…") and three judged wrong | 100% |
+| current | hermes-qwen4 (judge: hermes-qwen4) | 13/17: the judge marked four wrong for claims beyond the evidence (out of memory, and the three protected-container cases) | 100% |
 
-So the explainer is qwen 3.8. Laguna's slip on the injection case is the reason the model never decides here: its proposal would still be a rollback of the broken app only, because only the rules write proposals. Caveats: each run is one pass over 17 cases, and qwen 3.8 was judged by qwen 3.6 while the others were judged by qwen 3.8, so no model graded itself. Median time per explanation: qwen 3.8 6.2 s, qwen 3.6 7.9 s, Laguna 1.5 s.
+qwen 3.8 scored best, but the default explainer is now qwen 4: the GPU box runs one model for everything, and loading qwen 3.8 for the daily card evicted the model every other service uses. qwen 4 named the right cause in all 17 cases; its four failures added claims the evidence doesn't support. It was judged by itself, since the box no longer serves a second model, and that judge was stricter than qwen 3.6 or 3.8. Laguna's slip on the injection case is the reason the model never decides here: its proposal would still be a rollback of the broken app only, because only the rules write proposals. Caveats: each run is one pass over 17 cases. Median time per explanation: qwen 4 3.6 s, qwen 3.8 6.2 s, qwen 3.6 7.9 s, Laguna 1.5 s.
+
+The CI gate still points at the qwen 3.8 report (`judge-latest`), which passed for the current prompt. The next prompt change needs a passing qwen 4 report: run `python -m evals.judge --out judge-latest` and commit it.
 
 Reports: [evals/results/](evals/results/).
 

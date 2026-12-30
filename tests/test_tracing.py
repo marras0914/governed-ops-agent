@@ -113,7 +113,7 @@ def test_automatic_unredacted_tracing_is_switched_off(monkeypatch):
 
 def test_every_run_carries_the_same_metadata(monkeypatch):
     monkeypatch.delenv("LANGSMITH_API_KEY", raising=False)
-    cfg = tracing.run_config("triage/x/1", live=True, model="ollama:hermes-qwen38")
+    cfg = tracing.run_config("triage/x/1", live=True, model="ollama:hermes-qwen4")
     assert cfg["configurable"] == {"thread_id": "triage/x/1"}
-    assert cfg["metadata"]["environment"] == "live" and cfg["metadata"]["model"] == "ollama:hermes-qwen38"
+    assert cfg["metadata"]["environment"] == "live" and cfg["metadata"]["model"] == "ollama:hermes-qwen4"
     assert "env:live" in cfg["tags"] and cfg["callbacks"] == []

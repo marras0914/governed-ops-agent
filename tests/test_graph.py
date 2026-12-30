@@ -96,7 +96,7 @@ def test_empty_model_settings_mean_the_defaults(monkeypatch):
     monkeypatch.setenv("OLLAMA_URL", "")
     monkeypatch.setenv("OLLAMA_MODEL", "")
     m = ModelExplainer().model
-    assert m.model == "hermes-qwen38" and m.base_url == "http://localhost:11434"
+    assert m.model == "hermes-qwen4" and m.base_url == "http://localhost:11434"
 
 
 def test_logs_reach_the_model_as_marked_data():
